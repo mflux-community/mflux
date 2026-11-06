@@ -264,6 +264,7 @@ class CompletionGenerator:
 
         # Quantization choices
         quant_choices = " ".join(f"'{q}[{q}-bit quantization]'" for q in ui_defaults.QUANTIZE_CHOICES)
+        quant_choices += " 'bf16[unquantized weights]' 'none[upstream weights, unquantized]'"
         helpers.append(f"""_mflux_quantize() {{
     _values 'quantization' \\
         {quant_choices}

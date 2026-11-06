@@ -49,6 +49,28 @@ def int_or_special_value(value) -> int | scale_factor.ScaleFactor:
         )
 
 
+def quantize_value(value: str) -> int | str:
+    # -q N, or what d#794 asks for beyond a bit width: 16/bf16 for the unquantized weights, none/off/0 for the
+    # upstream weights (anthonywu). parse_args turns the words into None plus a note for PrequantizedResolution.
+    from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
+
+    word = value.strip().lower()
+    if word in ("none", "off", "0"):
+        return PrequantizedResolution.UPSTREAM
+    if word in ("16", "bf16"):
+        return PrequantizedResolution.BF16
+    try:
+        bits = int(word)
+    except ValueError:
+        bits = None
+    if bits not in ui_defaults.QUANTIZE_CHOICES:
+        choices = ", ".join(map(str, sorted(ui_defaults.QUANTIZE_CHOICES)))
+        raise argparse.ArgumentTypeError(
+            f"invalid choice: {value!r} (choose from {choices}, 16 or bf16, none, off or 0)"
+        )
+    return bits
+
+
 def lora_init_kwargs_from_args(args: argparse.Namespace) -> dict[str, t.Any]:
     return {
         "lora_paths": args.lora_paths,
@@ -124,6 +146,7 @@ class CommandLineParser(argparse.ArgumentParser):
         self.require_image_paths = False
         self.require_redux_image_paths = False
         self.default_model = None
+        self.quantize_from_cli = False
         self.add_argument("--verbose", "-v", action="store_true", default=False, help="Enable verbose (debug-level) logging.")
 
     def add_general_arguments(self) -> None:
@@ -165,7 +188,8 @@ class CommandLineParser(argparse.ArgumentParser):
         # the two can never drift apart again, and so values restored from a metadata
         # sidecar are checked by the same rule as values typed on the command line.
         self.add_argument("--base-model", type=str, required=False, metavar="MODEL", help="When using a third-party HuggingFace model or local path, explicitly name the built-in model it is based on (e.g. dev, schnell, qwen-image).")
-        self.add_argument("--quantize",  "-q", type=int, choices=ui_defaults.QUANTIZE_CHOICES, default=None, help=f"Quantize the model ({' or '.join(map(str, ui_defaults.QUANTIZE_CHOICES))}, Default is None)")
+        self.quantize_from_cli = True
+        self.add_argument("--quantize",  "-q", type=quantize_value, default=None, metavar="{3,4,5,6,8,16,bf16,none}", help="Quantization level: 3, 4, 5, 6 or 8 bits, 16 or bf16 for unquantized weights. A built-in model loads the mflux-community repo of that level. none (or off, 0) loads the upstream weights unquantized. Without -q, the level comes from the Mac's memory.")
 
     def add_compute_precision_arguments(self, help_text: str | None = None) -> None:
         default_help = "Run the inside of the attention and feed-forward layers in this precision; the residual stream, norms, text encoder and VAE keep the model's own. float16 helps most on GPUs with slow bfloat16 (Apple M1 and M2); the gain is small or zero on M4 and M5. The image changes slightly for the same seed. Default: off."
@@ -852,5 +876,11 @@ class CommandLineParser(argparse.ArgumentParser):
         from mflux.utils.generated_image import GeneratedImage
 
         GeneratedImage.model_path = namespace.model_path
+
+        # After the metadata block: a sidecar's quantize fills only a missing -q, and -q none stays none (#938)
+        if self.quantize_from_cli:
+            from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
+
+            namespace.quantize = PrequantizedResolution.from_cli(namespace.quantize)
 
         return namespace

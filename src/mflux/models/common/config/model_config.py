@@ -32,6 +32,7 @@ class ModelConfig:
         supports_kv_cache: bool = False,
         mflux_repo_stem: str | None = None,
         mflux_repo_missing: tuple[str, ...] = (),
+        max_auto_q: dict[int, int] | None = None,
     ):
         self.aliases = aliases
         self.model_name = model_name
@@ -56,6 +57,8 @@ class ModelConfig:
         # mflux-community/<stem>-mflux-q<N>, loaded with -q N (#938); levels the org has no repo for
         self.mflux_repo_stem = mflux_repo_stem
         self.mflux_repo_missing = mflux_repo_missing
+        # The highest level the no -q path picks on a Mac with at most this much memory, {GB: level} (d#794)
+        self.max_auto_q = max_auto_q
 
     @staticmethod
     @lru_cache
@@ -805,6 +808,8 @@ AVAILABLE_MODELS = {
         sigma_max_seq_len=8192,
         sigma_shift_terminal=0.02,
         mflux_repo_stem="qwen-image-2512",
+        # 20B transformer and 7B text encoder: q3 on a 16 GB Mac (d#794)
+        max_auto_q={16: 3},
     ),
     "qwen-image-edit": ModelConfig(
         priority=16,
@@ -826,6 +831,8 @@ AVAILABLE_MODELS = {
         sigma_max_seq_len=8192,
         sigma_shift_terminal=0.02,
         mflux_repo_stem="qwen-image-edit-2509",
+        # 20B transformer and 7B text encoder: q3 on a 16 GB Mac (d#794)
+        max_auto_q={16: 3},
     ),
     "qwen-image-edit-2511": ModelConfig(
         # Same schedule as 2509. Its transformer config sets zero_cond_t: the reference-image tokens are
@@ -845,6 +852,8 @@ AVAILABLE_MODELS = {
         sigma_max_seq_len=8192,
         sigma_shift_terminal=0.02,
         mflux_repo_stem="qwen-image-edit-2511",
+        # 20B transformer and 7B text encoder: q3 on a 16 GB Mac (d#794)
+        max_auto_q={16: 3},
     ),
     "fibo": ModelConfig(
         priority=17,
