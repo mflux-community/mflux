@@ -47,7 +47,7 @@ def test_quantize_value_rejects(text):
 
 @pytest.mark.fast
 @pytest.mark.parametrize(
-    ("extra", "quantize", "request"),
+    ("extra", "quantize", "cli_request"),
     [
         ([], None, PrequantizedResolution.AUTO),
         (["-q", "4"], 4, None),
@@ -58,11 +58,11 @@ def test_quantize_value_rejects(text):
         (["-q", "16"], None, PrequantizedResolution.BF16),
     ],
 )
-def test_parse_args_hands_the_model_a_bit_width_or_none(extra, quantize, request):
+def test_parse_args_hands_the_model_a_bit_width_or_none(extra, quantize, cli_request):
     with patch("sys.argv", ARGV + extra):
         args = _parser().parse_args()
     assert args.quantize == quantize
-    assert PrequantizedResolution._cli_request == request
+    assert PrequantizedResolution._cli_request == cli_request
 
 
 @pytest.mark.fast
