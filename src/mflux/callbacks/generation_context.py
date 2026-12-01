@@ -28,6 +28,8 @@ class GenerationContext:
         self._seed = seed
         self._prompt = prompt
         self._config = config
+        self._last_step: int | None = None
+        self._last_time_steps: tqdm | None = None
 
     def before_loop(
         self,
@@ -60,6 +62,8 @@ class GenerationContext:
         if GracefulShutdown.is_requested():
             self.interruption(t, latents, time_steps=time_steps)
             GracefulShutdown.raise_if_requested(step=t, total_steps=self._config.num_inference_steps)
+        self._last_step = t
+        self._last_time_steps = time_steps
         for subscriber in self._registry.in_loop_callbacks():
             # Opt-in by declaring `denoised`; `**kwargs` alone does not opt in, so a decorator
             # without `functools.wraps` or a bare Mock stays untouched.
@@ -75,7 +79,14 @@ class GenerationContext:
             )
 
     def after_loop(self, latents: mx.array) -> None:
-        GracefulShutdown.raise_if_requested()
+        if GracefulShutdown.is_requested():
+            if self._last_step is not None:
+                self.interruption(self._last_step, latents, time_steps=self._last_time_steps)
+                GracefulShutdown.raise_if_requested(
+                    step=self._last_step,
+                    total_steps=self._config.num_inference_steps,
+                )
+            GracefulShutdown.raise_if_requested()
         for subscriber in self._registry.after_loop_callbacks():
             subscriber.call_after_loop(
                 seed=self._seed,

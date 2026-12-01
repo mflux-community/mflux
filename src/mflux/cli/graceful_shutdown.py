@@ -104,6 +104,7 @@ class GracefulShutdown:
             and exc_type is not None
             and issubclass(exc_type, StopImageGenerationException)
         )
+        self._in_cleanup = True
         try:
             self._set_active(self._previous_active)
             self._previous_active = None
@@ -119,9 +120,12 @@ class GracefulShutdown:
             if should_cleanup:
                 self._cleanup_resources()
         finally:
-            # Restore SIGTERM only after cleanup completes so a repeated SIGTERM
-            # during GPU sync/teardown does not abruptly terminate the process.
-            self._restore_signal_handler()
+            # Keep _in_cleanup set until SIGTERM is restored so a repeated signal
+            # between teardown and restoration cannot raise out of __exit__.
+            try:
+                self._restore_signal_handler()
+            finally:
+                self._in_cleanup = False
 
         if self._exit_on_signal and self._signal_received is not None:
             if exc_type is None:
@@ -167,27 +171,23 @@ class GracefulShutdown:
             raise StopImageGenerationException(f"Stopping image generation ({sig_name})")
 
     def _cleanup_resources(self) -> None:
-        self._in_cleanup = True
+        # 1. Drain in-flight GPU work before releasing Python references.
+        self._sync_mlx()
+
+        # 2. Drop owned references and break the MemorySaver <-> model cycle.
         try:
-            # 1. Drain in-flight GPU work before releasing Python references.
-            self._sync_mlx()
+            self._release_references()
+        except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
+            logger.warning("Failed to release model references during shutdown: %s", exc)
 
-            # 2. Drop owned references and break the MemorySaver <-> model cycle.
-            try:
-                self._release_references()
-            except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
-                logger.warning("Failed to release model references during shutdown: %s", exc)
+        # 3. Collect unreachable model graphs and any remaining callback cycles.
+        try:
+            gc.collect()
+        except (RuntimeError, ValueError) as exc:
+            logger.warning("Garbage collection failed during shutdown: %s", exc)
 
-            # 3. Collect unreachable model graphs and any remaining callback cycles.
-            try:
-                gc.collect()
-            except (RuntimeError, ValueError) as exc:
-                logger.warning("Garbage collection failed during shutdown: %s", exc)
-
-            # 4. Return freed Metal buffers to the OS cache.
-            self._clear_mlx_cache()
-        finally:
-            self._in_cleanup = False
+        # 4. Return freed Metal buffers to the OS cache.
+        self._clear_mlx_cache()
 
     def _release_references(self) -> None:
         memory_saver = self._memory_saver

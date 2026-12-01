@@ -70,7 +70,8 @@ class PromptUtil:
             chunks.append(chunk)
         GracefulShutdown.raise_if_requested()
         encoding = getattr(sys.stdin, "encoding", None) or "utf-8"
-        return b"".join(chunks).decode(encoding, errors="replace")
+        errors = getattr(sys.stdin, "errors", None) or "strict"
+        return b"".join(chunks).decode(encoding, errors=errors)
 
     @staticmethod
     def _read_prompt_file(prompt_file_path: Path) -> str:

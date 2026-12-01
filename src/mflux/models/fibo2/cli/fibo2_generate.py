@@ -166,6 +166,7 @@ def main():
             return
         except ValueError as exc:
             parser.error(f"FIBO-vlm's caption: {exc}")
+    GracefulShutdown.raise_if_requested()
     model = Fibo2Command.load(args)
 
     # 2. Register callbacks

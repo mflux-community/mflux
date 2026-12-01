@@ -1,6 +1,7 @@
 import gc
 import logging
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -38,6 +39,7 @@ class _DummyModel:
 class _RecordingCallback:
     def __init__(self) -> None:
         self.events: list[str] = []
+        self.interrupt_steps: list[int] = []
 
     def call_before_loop(self, **kwargs) -> None:
         self.events.append("before_loop")
@@ -50,6 +52,7 @@ class _RecordingCallback:
 
     def call_interrupt(self, **kwargs) -> None:
         self.events.append("interrupt")
+        self.interrupt_steps.append(kwargs["t"])
 
 
 def _config(steps: int = 4) -> Config:
@@ -73,6 +76,38 @@ def _cli_args(*, prompt: str = "a fox", seeds: list[int] | None = None) -> Names
         prompt=prompt,
         prompt_file=None,
     )
+
+
+def _read_line_with_deadline(proc: subprocess.Popen[str], deadline: float) -> str:
+    assert proc.stdout is not None
+    fd = proc.stdout.fileno()
+    buf = bytearray()
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise AssertionError("Timed out waiting for subprocess stdout line")
+        ready, _, _ = select.select([fd], [], [], remaining)
+        if not ready:
+            raise AssertionError("Timed out waiting for subprocess stdout line")
+        ch = os.read(fd, 1)
+        if not ch:
+            return buf.decode("utf-8", errors="replace")
+        buf.extend(ch)
+        if ch == b"\n":
+            return buf.decode("utf-8", errors="replace")
+
+
+def _reap_subprocess(proc: subprocess.Popen[str] | subprocess.Popen[bytes]) -> None:
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+    for stream in (proc.stdin, proc.stdout, proc.stderr):
+        if stream is not None and not stream.closed:
+            stream.close()
 
 
 @pytest.mark.fast
@@ -142,6 +177,34 @@ def test_cleanup_execution_order_and_model_collection():
 
     assert events == ["sync", "release_refs", "gc", "clear_cache", "restore_signal"]
     assert model_ref[0]() is None
+
+
+@pytest.mark.fast
+def test_late_repeated_sigterm_between_cleanup_and_restore_does_not_escape():
+    original_handler = signal.getsignal(signal.SIGTERM)
+    orig_restore = GracefulShutdown._restore_signal_handler
+
+    def restore_after_late_sigterm(self: GracefulShutdown) -> None:
+        # Simulate a second SIGTERM arriving after _cleanup_resources cleared refs,
+        # immediately before _restore_signal_handler restores the previous handler.
+        os.kill(os.getpid(), signal.SIGTERM)
+        orig_restore(self)
+
+    @GracefulShutdown.cli_entrypoint
+    def fake_main() -> None:
+        os.kill(os.getpid(), signal.SIGTERM)
+        GracefulShutdown.raise_if_requested()
+
+    with (
+        patch("mflux.cli.graceful_shutdown.mx.synchronize"),
+        patch("mflux.cli.graceful_shutdown.mx.clear_cache"),
+        patch.object(GracefulShutdown, "_restore_signal_handler", restore_after_late_sigterm),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        fake_main()
+
+    assert exc_info.value.code == 128 + signal.SIGTERM
+    assert signal.getsignal(signal.SIGTERM) == original_handler
 
 
 @pytest.mark.fast
@@ -273,6 +336,35 @@ def test_sigterm_during_model_load_cancels_at_register_callbacks_and_frees_model
 
 
 @pytest.mark.fast
+def test_fibo2_skips_model_load_when_sigterm_arrives_during_expand_prompt(monkeypatch):
+    from mflux.models.fibo2.cli import fibo2_generate as fibo2_cli
+
+    def expand_then_sigterm(prompt: str, quantize: int | None) -> str:
+        os.kill(os.getpid(), signal.SIGTERM)
+        return '{"short_description": "a fox"}'
+
+    def fail_load(args):
+        pytest.fail("Fibo2Command.load should not run after SIGTERM during --expand-prompt")
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["mflux-generate-fibo2", "--expand-prompt", "--prompt", "a fox"],
+    )
+    monkeypatch.setattr(fibo2_cli.Fibo2Command, "expand_prompt", staticmethod(expand_then_sigterm))
+    monkeypatch.setattr(fibo2_cli.Fibo2Command, "load", staticmethod(fail_load))
+
+    with (
+        patch("mflux.cli.graceful_shutdown.mx.synchronize"),
+        patch("mflux.cli.graceful_shutdown.mx.clear_cache"),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        fibo2_cli.main()
+
+    assert exc_info.value.code == 128 + signal.SIGTERM
+
+
+@pytest.mark.fast
 def test_second_sigterm_interrupts_pre_load_blocking_phase():
     @GracefulShutdown.cli_entrypoint
     def fake_main() -> None:
@@ -303,10 +395,29 @@ def test_generation_context_in_loop_runs_interrupt_callbacks_and_skips_in_loop_o
             ctx.in_loop(t=1, latents=None)
 
     assert recorder.events == ["interrupt"]
+    assert recorder.interrupt_steps == [1]
 
 
 @pytest.mark.fast
-def test_generation_context_before_and_after_loop_cancel_on_sigterm():
+def test_generation_context_after_loop_dispatches_interruption_for_final_step_sigterm():
+    registry = CallbackRegistry()
+    recorder = _RecordingCallback()
+    registry.register(recorder)
+    ctx = registry.start(seed=1, prompt="fox", config=_config(steps=4))
+
+    with GracefulShutdown(exit_on_signal=False):
+        ctx.before_loop(latents=None)
+        ctx.in_loop(t=3, latents=None)
+        os.kill(os.getpid(), signal.SIGTERM)
+        with pytest.raises(StopImageGenerationException, match=r"step 4/4 \(SIGTERM\)"):
+            ctx.after_loop(latents=None)
+
+    assert recorder.events == ["before_loop", "in_loop", "interrupt"]
+    assert recorder.interrupt_steps == [3]
+
+
+@pytest.mark.fast
+def test_generation_context_before_and_after_loop_without_steps_cancel_on_sigterm():
     registry = CallbackRegistry()
     recorder = _RecordingCallback()
     registry.register(recorder)
@@ -426,17 +537,18 @@ main()
         stderr=subprocess.PIPE,
         text=True,
     )
-    assert proc.stdout is not None
-    line = proc.stdout.readline().strip()
-    assert line == "READY"
-    os.kill(proc.pid, signal.SIGTERM)
-    out, err = proc.communicate(timeout=15)
-
-    assert proc.returncode == 128 + signal.SIGTERM, err
-    assert "INTERRUPT_CALLBACK_RAN" in out
-    assert "Stopping image generation at step" in out
-    assert "(SIGTERM)" in out
-    assert "Peak MLX memory: " in out
+    try:
+        line = _read_line_with_deadline(proc, time.monotonic() + 10.0).strip()
+        assert line == "READY"
+        os.kill(proc.pid, signal.SIGTERM)
+        out, err = proc.communicate(timeout=15)
+        assert proc.returncode == 128 + signal.SIGTERM, err
+        assert "INTERRUPT_CALLBACK_RAN" in out
+        assert "Stopping image generation at step" in out
+        assert "(SIGTERM)" in out
+        assert "Peak MLX memory: " in out
+    finally:
+        _reap_subprocess(proc)
 
 
 @pytest.mark.fast
@@ -477,27 +589,30 @@ with (
         stderr=subprocess.PIPE,
         text=True,
     )
-    assert proc.stdout is not None
-    assert proc.stdout.readline().strip() == "READY"
-    os.kill(proc.pid, signal.SIGTERM)
+    try:
+        deadline = time.monotonic() + 15.0
+        assert _read_line_with_deadline(proc, deadline).strip() == "READY"
+        os.kill(proc.pid, signal.SIGTERM)
 
-    seen_sync = False
-    lines: list[str] = []
-    while True:
-        line = proc.stdout.readline()
-        if not line:
-            break
-        stripped = line.strip()
-        lines.append(stripped)
-        if stripped == "CLEANUP_SYNC_START":
-            seen_sync = True
-            os.kill(proc.pid, signal.SIGTERM)
+        seen_sync = False
+        lines: list[str] = []
+        while True:
+            line = _read_line_with_deadline(proc, deadline)
+            if not line:
+                break
+            stripped = line.strip()
+            lines.append(stripped)
+            if stripped == "CLEANUP_SYNC_START":
+                seen_sync = True
+                os.kill(proc.pid, signal.SIGTERM)
 
-    _, err = proc.communicate(timeout=15)
-    assert seen_sync
-    assert proc.returncode == 128 + signal.SIGTERM, err
-    assert "CLEANUP_SYNC_END" in lines
-    assert "CLEANUP_CLEAR_DONE" in lines
+        _, err = proc.communicate(timeout=15)
+        assert seen_sync
+        assert proc.returncode == 128 + signal.SIGTERM, err
+        assert "CLEANUP_SYNC_END" in lines
+        assert "CLEANUP_CLEAR_DONE" in lines
+    finally:
+        _reap_subprocess(proc)
 
 
 @pytest.mark.fast
@@ -521,22 +636,22 @@ main()
         stderr=subprocess.PIPE,
         text=True,
     )
-    assert proc.stdout is not None
-    assert proc.stdout.readline().strip() == "WAITING_STDIN"
-    time.sleep(0.15)
-    t0 = time.monotonic()
-    os.kill(proc.pid, signal.SIGTERM)
-    # Wait while stdin remains open so cancellation must come from SIGTERM, not pipe EOF.
-    returncode = proc.wait(timeout=10)
-    elapsed = time.monotonic() - t0
-    out = proc.stdout.read()
-    err = proc.stderr.read() if proc.stderr is not None else ""
-    if proc.stdin is not None:
-        proc.stdin.close()
+    try:
+        assert _read_line_with_deadline(proc, time.monotonic() + 10.0).strip() == "WAITING_STDIN"
+        time.sleep(0.15)
+        t0 = time.monotonic()
+        os.kill(proc.pid, signal.SIGTERM)
+        # Wait while stdin remains open so cancellation must come from SIGTERM, not pipe EOF.
+        returncode = proc.wait(timeout=10)
+        elapsed = time.monotonic() - t0
+        out = proc.stdout.read() if proc.stdout is not None else ""
+        err = proc.stderr.read() if proc.stderr is not None else ""
 
-    assert returncode == 128 + signal.SIGTERM, err
-    assert "Stopping image generation (SIGTERM)" in out
-    assert elapsed < 3.0
+        assert returncode == 128 + signal.SIGTERM, err
+        assert "Stopping image generation (SIGTERM)" in out
+        assert elapsed < 3.0
+    finally:
+        _reap_subprocess(proc)
 
 
 @pytest.mark.fast
@@ -559,9 +674,39 @@ main()
         stderr=subprocess.PIPE,
         text=True,
     )
-    out, err = proc.communicate(input="a red fox in snow\n", timeout=10)
-    assert proc.returncode == 0, err
-    assert out.strip() == "a red fox in snow"
+    try:
+        out, err = proc.communicate(input="a red fox in snow\n", timeout=10)
+        assert proc.returncode == 0, err
+        assert out.strip() == "a red fox in snow"
+    finally:
+        _reap_subprocess(proc)
+
+
+@pytest.mark.fast
+def test_subprocess_invalid_utf8_stdin_raises_unicode_decode_error():
+    script = """
+from argparse import Namespace
+from mflux.cli.graceful_shutdown import GracefulShutdown
+from mflux.utils.prompt_util import PromptUtil
+
+@GracefulShutdown.cli_entrypoint
+def main():
+    PromptUtil.read_prompt(Namespace(prompt="-", prompt_file=None))
+
+main()
+"""
+    proc = subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        _, err = proc.communicate(input=b"\xff\xfe", timeout=10)
+        assert proc.returncode != 0
+        assert b"UnicodeDecodeError" in err
+    finally:
+        _reap_subprocess(proc)
 
 
 @pytest.mark.fast
@@ -586,11 +731,13 @@ main()
             stderr=subprocess.PIPE,
             text=True,
         )
-        assert proc.stdout is not None
-        assert proc.stdout.readline().strip() == "READY"
-        os.kill(proc.pid, signal.SIGINT)
-        proc.communicate(timeout=10)
-        return proc.returncode
+        try:
+            assert _read_line_with_deadline(proc, time.monotonic() + 10.0).strip() == "READY"
+            os.kill(proc.pid, signal.SIGINT)
+            proc.communicate(timeout=10)
+            return proc.returncode
+        finally:
+            _reap_subprocess(proc)
 
     expected_rc = run_and_sigint(raw_script)
     actual_rc = run_and_sigint(wrapped_script)
