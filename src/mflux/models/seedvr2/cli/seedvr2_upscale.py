@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 from mflux.callbacks.callback_manager import CallbackManager
+from mflux.cli.graceful_shutdown import GracefulShutdown
 from mflux.cli.parser.parsers import CommandLineParser
 from mflux.models.common.config.model_config import ModelConfig
 from mflux.models.seedvr2.latent_creator.seedvr2_latent_creator import SeedVR2LatentCreator
@@ -107,6 +108,7 @@ def build_parser() -> CommandLineParser:
     return parser
 
 
+@GracefulShutdown.cli_entrypoint
 def main() -> None:
     # 1. Parse command line arguments
     parser = build_parser()

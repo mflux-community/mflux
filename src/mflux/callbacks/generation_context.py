@@ -7,6 +7,8 @@ import mlx.core as mx
 import PIL.Image
 import tqdm
 
+from mflux.cli.graceful_shutdown import GracefulShutdown
+
 if TYPE_CHECKING:
     from mflux.callbacks.callback_registry import CallbackRegistry
     from mflux.models.common.config.config import Config
@@ -35,6 +37,7 @@ class GenerationContext:
         depth_image: PIL.Image.Image | None = None,
         control_images: list[PIL.Image.Image] | None = None,
     ) -> None:
+        GracefulShutdown.raise_if_requested()
         for subscriber in self._registry.before_loop_callbacks():
             subscriber.call_before_loop(
                 seed=self._seed,
@@ -54,6 +57,9 @@ class GenerationContext:
         denoised: mx.array | None = None,
     ) -> None:
         time_steps = time_steps or self._config.time_steps
+        if GracefulShutdown.is_requested():
+            self.interruption(t, latents, time_steps=time_steps)
+            GracefulShutdown.raise_if_requested(step=t, total_steps=self._config.num_inference_steps)
         for subscriber in self._registry.in_loop_callbacks():
             # Opt-in by declaring `denoised`; `**kwargs` alone does not opt in, so a decorator
             # without `functools.wraps` or a bare Mock stays untouched.
@@ -69,6 +75,7 @@ class GenerationContext:
             )
 
     def after_loop(self, latents: mx.array) -> None:
+        GracefulShutdown.raise_if_requested()
         for subscriber in self._registry.after_loop_callbacks():
             subscriber.call_after_loop(
                 seed=self._seed,

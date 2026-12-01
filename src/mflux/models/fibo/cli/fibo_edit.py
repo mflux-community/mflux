@@ -2,6 +2,7 @@ from pathlib import Path
 
 from mflux.callbacks.callback_manager import CallbackManager
 from mflux.cli.defaults import defaults as ui_defaults
+from mflux.cli.graceful_shutdown import GracefulShutdown
 from mflux.cli.parser.parsers import CommandLineParser
 from mflux.models.common.config.model_config import ModelConfig
 from mflux.models.fibo.latent_creator.fibo_latent_creator import FiboLatentCreator
@@ -98,6 +99,7 @@ def build_parser() -> CommandLineParser:
     return parser
 
 
+@GracefulShutdown.cli_entrypoint
 def main():
     parser = build_parser()
     args = parser.parse_args()

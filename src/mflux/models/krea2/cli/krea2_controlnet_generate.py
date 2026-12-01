@@ -3,6 +3,7 @@ from argparse import Namespace
 from pathlib import Path
 
 from mflux.callbacks.callback_manager import CallbackManager
+from mflux.cli.graceful_shutdown import GracefulShutdown
 from mflux.cli.parser.parsers import CommandLineParser, lora_init_kwargs_from_args
 from mflux.models.common.config.model_config import ModelConfig
 from mflux.models.common.resolution.config_resolution import ConfigResolution
@@ -106,6 +107,7 @@ class Krea2ControlnetCommand:
         )
 
 
+@GracefulShutdown.cli_entrypoint
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
