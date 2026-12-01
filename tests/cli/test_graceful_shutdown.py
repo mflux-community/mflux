@@ -685,9 +685,12 @@ main()
 @pytest.mark.fast
 def test_subprocess_invalid_utf8_stdin_raises_unicode_decode_error():
     script = """
+import sys
 from argparse import Namespace
 from mflux.cli.graceful_shutdown import GracefulShutdown
 from mflux.utils.prompt_util import PromptUtil
+
+sys.stdin.reconfigure(encoding="utf-8", errors="strict")
 
 @GracefulShutdown.cli_entrypoint
 def main():
