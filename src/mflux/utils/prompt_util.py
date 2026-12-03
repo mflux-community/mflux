@@ -5,7 +5,7 @@ import sys
 from argparse import Namespace
 from pathlib import Path
 
-from mflux.cli.graceful_shutdown import GracefulShutdown
+from mflux.callbacks.shutdown_state import ShutdownState
 from mflux.utils.exceptions import PromptFileReadError
 
 logger = logging.getLogger(__name__)
@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 class PromptUtil:
     @staticmethod
     def read_prompt(args: Namespace) -> str:
-        GracefulShutdown.raise_if_requested()
+        ShutdownState.raise_if_requested()
         # Handle stdin input when prompt is "-"
         if args.prompt == "-":
             try:
@@ -41,8 +41,8 @@ class PromptUtil:
 
     @staticmethod
     def _read_stdin() -> str:
-        GracefulShutdown.raise_if_requested()
-        if not GracefulShutdown.is_active():
+        ShutdownState.raise_if_requested()
+        if not ShutdownState.is_active():
             return sys.stdin.read()
         try:
             fd = sys.stdin.fileno()
@@ -52,7 +52,7 @@ class PromptUtil:
         # Poll with short timeouts so SIGTERM cancels a blocking pipe/terminal read promptly.
         chunks: list[bytes] = []
         while True:
-            GracefulShutdown.raise_if_requested()
+            ShutdownState.raise_if_requested()
             try:
                 ready, _, _ = select.select([fd], [], [], 0.1)
             except InterruptedError:
@@ -68,10 +68,12 @@ class PromptUtil:
             if not chunk:
                 break
             chunks.append(chunk)
-        GracefulShutdown.raise_if_requested()
+        ShutdownState.raise_if_requested()
         encoding = getattr(sys.stdin, "encoding", None) or "utf-8"
         errors = getattr(sys.stdin, "errors", None) or "strict"
-        return b"".join(chunks).decode(encoding, errors=errors)
+        text = b"".join(chunks).decode(encoding, errors=errors)
+        # Match TextIOWrapper default universal-newline translation (CRLF / CR -> LF).
+        return text.replace("\r\n", "\n").replace("\r", "\n")
 
     @staticmethod
     def _read_prompt_file(prompt_file_path: Path) -> str:

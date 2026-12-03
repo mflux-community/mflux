@@ -8,7 +8,7 @@ from mflux.callbacks.instances.canny_saver import CannyImageSaver
 from mflux.callbacks.instances.depth_saver import DepthImageSaver
 from mflux.callbacks.instances.memory_saver import MemorySaver
 from mflux.callbacks.instances.stepwise_handler import StepwiseHandler
-from mflux.cli.graceful_shutdown import GracefulShutdown
+from mflux.callbacks.shutdown_state import ShutdownState
 from mflux.models.common.vae.tiling_config import TilingConfig
 
 
@@ -36,8 +36,8 @@ class CallbackManager:
 
         # Memory saver (if requested)
         memory_saver = CallbackManager._register_memory_saver(args, model)
-        GracefulShutdown.track_active(model=model, memory_saver=memory_saver)
-        GracefulShutdown.raise_if_requested()
+        ShutdownState.track_active(model=model, memory_saver=memory_saver)
+        ShutdownState.raise_if_requested()
         return memory_saver
 
     @staticmethod

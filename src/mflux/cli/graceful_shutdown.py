@@ -12,21 +12,18 @@ from typing import Any
 
 import mlx.core as mx
 
+from mflux.callbacks.shutdown_state import ShutdownState
 from mflux.utils.exceptions import StopImageGenerationException
 
 logger = logging.getLogger(__name__)
 
 
 class GracefulShutdown:
-    _thread_state = threading.local()
-
-    def __init__(self, *, exit_on_signal: bool = True) -> None:
-        self._exit_on_signal = exit_on_signal
+    def __init__(self) -> None:
         self._signal_received: int | None = None
-        self._in_cleanup: bool = False
         self._previous_handler: Any = None
         self._handler_installed: bool = False
-        self._previous_active: GracefulShutdown | None = None
+        self._previous_active: Any = None
         self._model: Any = None
         self._memory_saver: Any = None
 
@@ -35,35 +32,26 @@ class GracefulShutdown:
         @functools.wraps(fn)
         def wrapper() -> None:
             with cls():
-                try:
-                    fn()
-                except StopImageGenerationException as exc:
-                    if not cls.is_requested():
-                        raise
-                    print(exc)
+                fn()
 
+        setattr(wrapper, "_graceful_shutdown_wrapped", True)
         return wrapper
 
     @classmethod
     def is_active(cls) -> bool:
-        return cls._get_active() is not None
+        return ShutdownState.is_active()
 
     @classmethod
     def is_requested(cls) -> bool:
-        active = cls._get_active()
-        return active is not None and active.cancelled
+        return ShutdownState.is_requested()
 
     @classmethod
     def track_active(cls, *, model: Any = None, memory_saver: Any = None) -> None:
-        active = cls._get_active()
-        if active is not None:
-            active.track(model=model, memory_saver=memory_saver)
+        ShutdownState.track_active(model=model, memory_saver=memory_saver)
 
     @classmethod
     def raise_if_requested(cls, *, step: int | None = None, total_steps: int | None = None) -> None:
-        active = cls._get_active()
-        if active is not None:
-            active.check_cancelled(step=step, total_steps=total_steps)
+        ShutdownState.raise_if_requested(step=step, total_steps=total_steps)
 
     @property
     def cancelled(self) -> bool:
@@ -92,24 +80,21 @@ class GracefulShutdown:
         raise StopImageGenerationException(f"Stopping image generation ({sig_name})")
 
     def __enter__(self) -> GracefulShutdown:
-        self._previous_active = self._get_active()
-        self._set_active(self)
+        self._previous_active = ShutdownState.activate(self)
         self._install_signal_handler()
         return self
 
     def __exit__(self, exc_type: type[BaseException] | None, exc_val: BaseException | None, exc_tb: Any) -> bool:
-        exiting_on_cancel = (
-            self._exit_on_signal
-            and self._signal_received is not None
-            and exc_type is not None
-            and issubclass(exc_type, StopImageGenerationException)
-        )
-        self._in_cleanup = True
         try:
-            self._set_active(self._previous_active)
+            ShutdownState.deactivate(self._previous_active)
             self._previous_active = None
-            if exiting_on_cancel and exc_tb is not None:
-                # Release frame locals (e.g. model weights) before GC and cache clear run.
+            if (
+                self._signal_received is not None
+                and exc_type is not None
+                and issubclass(exc_type, StopImageGenerationException)
+                and exc_tb is not None
+            ):
+                # Drop frame locals (e.g. model references) before GC and cache clear run.
                 traceback.clear_frames(exc_tb)
             should_cleanup = (
                 self._model is not None
@@ -120,28 +105,18 @@ class GracefulShutdown:
             if should_cleanup:
                 self._cleanup_resources()
         finally:
-            # Keep _in_cleanup set until SIGTERM is restored so a repeated signal
-            # between teardown and restoration cannot raise out of __exit__.
-            try:
-                self._restore_signal_handler()
-            finally:
-                self._in_cleanup = False
+            self._restore_signal_handler()
 
-        if self._exit_on_signal and self._signal_received is not None:
-            if exc_type is None:
-                raise SystemExit(128 + self._signal_received)
-            if exiting_on_cancel:
+        # Re-evaluate after cleanup so a first SIGTERM arriving during teardown still exits 143.
+        cancelled_exit = self._signal_received is not None and (
+            exc_type is None or issubclass(exc_type, StopImageGenerationException)
+        )
+        if cancelled_exit:
+            if exc_val is not None:
                 print(exc_val)
-                raise SystemExit(128 + self._signal_received) from None
+            assert self._signal_received is not None
+            raise SystemExit(128 + self._signal_received) from None
         return False
-
-    @classmethod
-    def _get_active(cls) -> GracefulShutdown | None:
-        return getattr(cls._thread_state, "active", None)
-
-    @classmethod
-    def _set_active(cls, shutdown: GracefulShutdown | None) -> None:
-        cls._thread_state.active = shutdown
 
     def _install_signal_handler(self) -> None:
         if not hasattr(signal, "SIGTERM"):
@@ -161,14 +136,11 @@ class GracefulShutdown:
 
     def _handle_signal(self, signum: int, _frame: FrameType | None) -> None:
         if self._signal_received is None:
-            # First signal only sets the flag; never run MLX/GPU work in a signal handler.
+            # First SIGTERM only sets the cancellation flag; never run MLX/GPU work in a signal handler.
+            # Hand SIGTERM back to SIG_DFL so a later SIGTERM terminates via the default handler once
+            # Python has dispatched this handler (signals during a single native call may still coalesce).
             self._signal_received = signum
-            return
-        # Explicit fallback for blocking pre-load I/O (e.g., model download): a second
-        # SIGTERM interrupts when no model is tracked yet and cleanup has not started.
-        if not self._in_cleanup and self._model is None and self._memory_saver is None:
-            sig_name = self._format_signal_name(signum)
-            raise StopImageGenerationException(f"Stopping image generation ({sig_name})")
+            signal.signal(signum, signal.SIG_DFL)
 
     def _cleanup_resources(self) -> None:
         # 1. Drain in-flight GPU work before releasing Python references.

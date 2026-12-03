@@ -7,7 +7,7 @@ import mlx.core as mx
 import PIL.Image
 import tqdm
 
-from mflux.cli.graceful_shutdown import GracefulShutdown
+from mflux.callbacks.shutdown_state import ShutdownState
 
 if TYPE_CHECKING:
     from mflux.callbacks.callback_registry import CallbackRegistry
@@ -39,7 +39,7 @@ class GenerationContext:
         depth_image: PIL.Image.Image | None = None,
         control_images: list[PIL.Image.Image] | None = None,
     ) -> None:
-        GracefulShutdown.raise_if_requested()
+        ShutdownState.raise_if_requested()
         for subscriber in self._registry.before_loop_callbacks():
             subscriber.call_before_loop(
                 seed=self._seed,
@@ -59,9 +59,9 @@ class GenerationContext:
         denoised: mx.array | None = None,
     ) -> None:
         time_steps = time_steps or self._config.time_steps
-        if GracefulShutdown.is_requested():
+        if ShutdownState.is_requested():
             self.interruption(t, latents, time_steps=time_steps)
-            GracefulShutdown.raise_if_requested(step=t, total_steps=self._config.num_inference_steps)
+            ShutdownState.raise_if_requested(step=t, total_steps=self._config.num_inference_steps)
         self._last_step = t
         self._last_time_steps = time_steps
         for subscriber in self._registry.in_loop_callbacks():
@@ -79,14 +79,14 @@ class GenerationContext:
             )
 
     def after_loop(self, latents: mx.array) -> None:
-        if GracefulShutdown.is_requested():
+        if ShutdownState.is_requested():
             if self._last_step is not None:
                 self.interruption(self._last_step, latents, time_steps=self._last_time_steps)
-                GracefulShutdown.raise_if_requested(
+                ShutdownState.raise_if_requested(
                     step=self._last_step,
                     total_steps=self._config.num_inference_steps,
                 )
-            GracefulShutdown.raise_if_requested()
+            ShutdownState.raise_if_requested()
         for subscriber in self._registry.after_loop_callbacks():
             subscriber.call_after_loop(
                 seed=self._seed,

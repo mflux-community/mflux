@@ -1,4 +1,6 @@
+import ast
 import gc
+import importlib
 import logging
 import os
 import select
@@ -7,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 import weakref
 from argparse import Namespace
 from pathlib import Path
@@ -18,11 +21,29 @@ from mflux.callbacks.callback_manager import CallbackManager
 from mflux.callbacks.callback_registry import CallbackRegistry
 from mflux.callbacks.instances.battery_saver import BatterySaver
 from mflux.callbacks.instances.memory_saver import MemorySaver
+from mflux.callbacks.shutdown_state import ShutdownState
 from mflux.cli.graceful_shutdown import GracefulShutdown
 from mflux.models.common.config.config import Config
 from mflux.models.common.config.model_config import ModelConfig
+from mflux.models.common.tokenizer.tokenizer_loader import TokenizerLoader
+from mflux.models.common.weights.loading.weight_definition import ComponentDefinition, TokenizerDefinition
+from mflux.models.common.weights.loading.weight_loader import WeightLoader
 from mflux.utils.exceptions import StopImageGenerationException
 from mflux.utils.prompt_util import PromptUtil
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+NON_GENERATION_SCRIPTS = {
+    "mflux-capabilities",
+    "mflux-check",
+    "mflux-completions",
+    "mflux-info",
+    "mflux-inspire-fibo",
+    "mflux-lora-library",
+    "mflux-refine-fibo",
+    "mflux-save",
+    "mflux-save-depth",
+    "mflux-train",
+}
 
 
 class _DummyModel:
@@ -111,22 +132,28 @@ def _reap_subprocess(proc: subprocess.Popen[str] | subprocess.Popen[bytes]) -> N
 
 
 @pytest.mark.fast
-def test_sigterm_sets_flag_and_restores_previous_handler():
+def test_sigterm_sets_flag_exits_143_and_restores_previous_handler():
     original = signal.getsignal(signal.SIGTERM)
-    with GracefulShutdown(exit_on_signal=False) as shutdown:
-        assert GracefulShutdown.is_active() is True
-        assert GracefulShutdown.is_requested() is False
-        assert signal.getsignal(signal.SIGTERM) != original
+    with (
+        patch("mflux.cli.graceful_shutdown.mx.synchronize"),
+        patch("mflux.cli.graceful_shutdown.mx.clear_cache"),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        with GracefulShutdown() as shutdown:
+            assert ShutdownState.is_active() is True
+            assert ShutdownState.is_requested() is False
+            assert signal.getsignal(signal.SIGTERM) != original
 
-        os.kill(os.getpid(), signal.SIGTERM)
+            os.kill(os.getpid(), signal.SIGTERM)
 
-        assert shutdown.cancelled is True
-        assert shutdown.exit_code == 128 + signal.SIGTERM
-        assert GracefulShutdown.is_requested() is True
+            assert shutdown.cancelled is True
+            assert shutdown.exit_code == 128 + signal.SIGTERM
+            assert ShutdownState.is_requested() is True
 
+    assert exc_info.value.code == 128 + signal.SIGTERM
     assert signal.getsignal(signal.SIGTERM) == original
-    assert GracefulShutdown.is_active() is False
-    assert GracefulShutdown.is_requested() is False
+    assert ShutdownState.is_active() is False
+    assert ShutdownState.is_requested() is False
 
 
 @pytest.mark.fast
@@ -180,25 +207,20 @@ def test_cleanup_execution_order_and_model_collection():
 
 
 @pytest.mark.fast
-def test_late_repeated_sigterm_between_cleanup_and_restore_does_not_escape():
+def test_first_sigterm_during_normal_exit_cleanup_exits_143():
     original_handler = signal.getsignal(signal.SIGTERM)
-    orig_restore = GracefulShutdown._restore_signal_handler
 
-    def restore_after_late_sigterm(self: GracefulShutdown) -> None:
-        # Simulate a second SIGTERM arriving after _cleanup_resources cleared refs,
-        # immediately before _restore_signal_handler restores the previous handler.
+    def sigterm_during_sync() -> None:
         os.kill(os.getpid(), signal.SIGTERM)
-        orig_restore(self)
 
     @GracefulShutdown.cli_entrypoint
     def fake_main() -> None:
-        os.kill(os.getpid(), signal.SIGTERM)
-        GracefulShutdown.raise_if_requested()
+        model = _DummyModel()
+        CallbackManager.register_callbacks(args=_cli_args(), model=model, latent_creator=None)
 
     with (
-        patch("mflux.cli.graceful_shutdown.mx.synchronize"),
+        patch("mflux.cli.graceful_shutdown.mx.synchronize", side_effect=sigterm_during_sync),
         patch("mflux.cli.graceful_shutdown.mx.clear_cache"),
-        patch.object(GracefulShutdown, "_restore_signal_handler", restore_after_late_sigterm),
         pytest.raises(SystemExit) as exc_info,
     ):
         fake_main()
@@ -249,7 +271,7 @@ def test_uncaught_stop_generation_exception_on_sigterm_exits_143(capsys):
     @GracefulShutdown.cli_entrypoint
     def fake_main() -> None:
         os.kill(os.getpid(), signal.SIGTERM)
-        GracefulShutdown.raise_if_requested()
+        ShutdownState.raise_if_requested()
 
     with (
         patch("mflux.cli.graceful_shutdown.mx.synchronize"),
@@ -259,18 +281,6 @@ def test_uncaught_stop_generation_exception_on_sigterm_exits_143(capsys):
         fake_main()
 
     assert exc_info.value.code == 128 + signal.SIGTERM
-    assert "Stopping image generation (SIGTERM)" in capsys.readouterr().out
-
-    with (
-        patch("mflux.cli.graceful_shutdown.mx.synchronize"),
-        patch("mflux.cli.graceful_shutdown.mx.clear_cache"),
-        pytest.raises(SystemExit) as direct_exc_info,
-    ):
-        with GracefulShutdown():
-            os.kill(os.getpid(), signal.SIGTERM)
-            GracefulShutdown.raise_if_requested()
-
-    assert direct_exc_info.value.code == 128 + signal.SIGTERM
     assert "Stopping image generation (SIGTERM)" in capsys.readouterr().out
 
 
@@ -336,6 +346,70 @@ def test_sigterm_during_model_load_cancels_at_register_callbacks_and_frees_model
 
 
 @pytest.mark.fast
+def test_weight_loader_stops_between_components_on_sigterm(tmp_path):
+    loaded_components: list[str] = []
+
+    class _FakeWeightDef:
+        @staticmethod
+        def get_components() -> list[ComponentDefinition]:
+            return [
+                ComponentDefinition(name="vae", hf_subdir="vae"),
+                ComponentDefinition(name="transformer", hf_subdir="transformer"),
+            ]
+
+        @staticmethod
+        def get_download_patterns() -> list[str]:
+            return ["*.safetensors"]
+
+    def fake_load_component(root_path, component, raw_weights_cache, save_subdir):
+        loaded_components.append(component.name)
+        if component.name == "vae":
+            os.kill(os.getpid(), signal.SIGTERM)
+        return {}, None, None
+
+    with (
+        patch("mflux.cli.graceful_shutdown.mx.synchronize"),
+        patch("mflux.cli.graceful_shutdown.mx.clear_cache"),
+        patch("mflux.models.common.weights.loading.weight_loader.PathResolution.resolve", return_value=tmp_path),
+        patch.object(WeightLoader, "_load_component", side_effect=fake_load_component),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        with GracefulShutdown():
+            WeightLoader.load(weight_definition=_FakeWeightDef, model_path=str(tmp_path))
+
+    assert exc_info.value.code == 128 + signal.SIGTERM
+    assert loaded_components == ["vae"]
+
+
+@pytest.mark.fast
+def test_tokenizer_loader_stops_after_download_without_being_swallowed(tmp_path):
+    definition = TokenizerDefinition(
+        name="tok",
+        hf_subdir="tokenizer",
+        tokenizer_class="AutoTokenizer",
+        encoder_class=object,
+    )
+
+    def fake_snapshot_download(**kwargs):
+        os.kill(os.getpid(), signal.SIGTERM)
+        return str(tmp_path)
+
+    with (
+        patch("mflux.cli.graceful_shutdown.mx.synchronize"),
+        patch("mflux.cli.graceful_shutdown.mx.clear_cache"),
+        patch("mflux.models.common.tokenizer.tokenizer_loader.snapshot_download", side_effect=fake_snapshot_download),
+        patch.object(
+            TokenizerLoader, "_inspect_primary_path", side_effect=AssertionError("should stop before inspect")
+        ),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        with GracefulShutdown():
+            TokenizerLoader.load(definition=definition, model_path="org/repo")
+
+    assert exc_info.value.code == 128 + signal.SIGTERM
+
+
+@pytest.mark.fast
 def test_fibo2_skips_model_load_when_sigterm_arrives_during_expand_prompt(monkeypatch):
     from mflux.models.fibo2.cli import fibo2_generate as fibo2_cli
 
@@ -365,35 +439,23 @@ def test_fibo2_skips_model_load_when_sigterm_arrives_during_expand_prompt(monkey
 
 
 @pytest.mark.fast
-def test_second_sigterm_interrupts_pre_load_blocking_phase():
-    @GracefulShutdown.cli_entrypoint
-    def fake_main() -> None:
-        os.kill(os.getpid(), signal.SIGTERM)
-        os.kill(os.getpid(), signal.SIGTERM)
-        pytest.fail("Second SIGTERM before model tracking should raise StopImageGenerationException")
-
-    with (
-        patch("mflux.cli.graceful_shutdown.mx.synchronize"),
-        patch("mflux.cli.graceful_shutdown.mx.clear_cache"),
-        pytest.raises(SystemExit) as exc_info,
-    ):
-        fake_main()
-
-    assert exc_info.value.code == 128 + signal.SIGTERM
-
-
-@pytest.mark.fast
 def test_generation_context_in_loop_runs_interrupt_callbacks_and_skips_in_loop_on_sigterm():
     registry = CallbackRegistry()
     recorder = _RecordingCallback()
     registry.register(recorder)
     ctx = registry.start(seed=1, prompt="fox", config=_config(steps=6))
 
-    with GracefulShutdown(exit_on_signal=False):
-        os.kill(os.getpid(), signal.SIGTERM)
-        with pytest.raises(StopImageGenerationException, match=r"step 2/6 \(SIGTERM\)"):
-            ctx.in_loop(t=1, latents=None)
+    with (
+        patch("mflux.cli.graceful_shutdown.mx.synchronize"),
+        patch("mflux.cli.graceful_shutdown.mx.clear_cache"),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        with GracefulShutdown():
+            os.kill(os.getpid(), signal.SIGTERM)
+            with pytest.raises(StopImageGenerationException, match=r"step 2/6 \(SIGTERM\)"):
+                ctx.in_loop(t=1, latents=None)
 
+    assert exc_info.value.code == 128 + signal.SIGTERM
     assert recorder.events == ["interrupt"]
     assert recorder.interrupt_steps == [1]
 
@@ -405,13 +467,19 @@ def test_generation_context_after_loop_dispatches_interruption_for_final_step_si
     registry.register(recorder)
     ctx = registry.start(seed=1, prompt="fox", config=_config(steps=4))
 
-    with GracefulShutdown(exit_on_signal=False):
-        ctx.before_loop(latents=None)
-        ctx.in_loop(t=3, latents=None)
-        os.kill(os.getpid(), signal.SIGTERM)
-        with pytest.raises(StopImageGenerationException, match=r"step 4/4 \(SIGTERM\)"):
-            ctx.after_loop(latents=None)
+    with (
+        patch("mflux.cli.graceful_shutdown.mx.synchronize"),
+        patch("mflux.cli.graceful_shutdown.mx.clear_cache"),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        with GracefulShutdown():
+            ctx.before_loop(latents=None)
+            ctx.in_loop(t=3, latents=None)
+            os.kill(os.getpid(), signal.SIGTERM)
+            with pytest.raises(StopImageGenerationException, match=r"step 4/4 \(SIGTERM\)"):
+                ctx.after_loop(latents=None)
 
+    assert exc_info.value.code == 128 + signal.SIGTERM
     assert recorder.events == ["before_loop", "in_loop", "interrupt"]
     assert recorder.interrupt_steps == [3]
 
@@ -423,13 +491,19 @@ def test_generation_context_before_and_after_loop_without_steps_cancel_on_sigter
     registry.register(recorder)
     ctx = registry.start(seed=1, prompt="fox", config=_config(steps=4))
 
-    with GracefulShutdown(exit_on_signal=False):
-        os.kill(os.getpid(), signal.SIGTERM)
-        with pytest.raises(StopImageGenerationException, match=r"Stopping image generation \(SIGTERM\)"):
-            ctx.before_loop(latents=None)
-        with pytest.raises(StopImageGenerationException, match=r"Stopping image generation \(SIGTERM\)"):
-            ctx.after_loop(latents=None)
+    with (
+        patch("mflux.cli.graceful_shutdown.mx.synchronize"),
+        patch("mflux.cli.graceful_shutdown.mx.clear_cache"),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        with GracefulShutdown():
+            os.kill(os.getpid(), signal.SIGTERM)
+            with pytest.raises(StopImageGenerationException, match=r"Stopping image generation \(SIGTERM\)"):
+                ctx.before_loop(latents=None)
+            with pytest.raises(StopImageGenerationException, match=r"Stopping image generation \(SIGTERM\)"):
+                ctx.after_loop(latents=None)
 
+    assert exc_info.value.code == 128 + signal.SIGTERM
     assert recorder.events == []
 
 
@@ -465,18 +539,42 @@ def test_outside_cli_callback_manager_memory_saver_and_worker_thread_isolation()
     worker_results: dict[str, bool] = {}
 
     def worker() -> None:
-        worker_results["active"] = GracefulShutdown.is_active()
-        worker_results["requested"] = GracefulShutdown.is_requested()
+        worker_results["active"] = ShutdownState.is_active()
+        worker_results["requested"] = ShutdownState.is_requested()
 
-    with GracefulShutdown(exit_on_signal=False):
-        os.kill(os.getpid(), signal.SIGTERM)
-        assert GracefulShutdown.is_requested() is True
-        t = threading.Thread(target=worker)
-        t.start()
-        t.join(timeout=5)
+    with (
+        patch("mflux.cli.graceful_shutdown.mx.synchronize"),
+        patch("mflux.cli.graceful_shutdown.mx.clear_cache"),
+        pytest.raises(SystemExit),
+    ):
+        with GracefulShutdown():
+            os.kill(os.getpid(), signal.SIGTERM)
+            assert ShutdownState.is_requested() is True
+            t = threading.Thread(target=worker)
+            t.start()
+            t.join(timeout=5)
 
     assert worker_results == {"active": False, "requested": False}
     assert PromptUtil.read_prompt(_cli_args(prompt="fox")) == "fox"
+
+
+@pytest.mark.fast
+def test_library_layers_do_not_import_graceful_shutdown_from_cli():
+    offenders: list[str] = []
+    for folder in ("callbacks", "utils", "models/common"):
+        for path in sorted((REPO_ROOT / "src" / "mflux" / folder).rglob("*.py")):
+            tree = ast.parse(path.read_text())
+            forbidden = "mflux.cli" if folder == "callbacks" else "mflux.cli.graceful_shutdown"
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(forbidden):
+                    offenders.append(f"{path.relative_to(REPO_ROOT)}:{node.module}")
+                elif isinstance(node, ast.Import):
+                    offenders.extend(
+                        f"{path.relative_to(REPO_ROOT)}:{alias.name}"
+                        for alias in node.names
+                        if alias.name.startswith(forbidden)
+                    )
+    assert offenders == []
 
 
 @pytest.mark.fast
@@ -515,14 +613,16 @@ def main():
     )
     saver = CallbackManager.register_callbacks(args=args, model=model, latent_creator=None)
     cfg = Config(width=256, height=256, guidance=1.0, scheduler="linear",
-                 model_config=ModelConfig.z_image_turbo(), num_inference_steps=10)
+                 model_config=ModelConfig.z_image_turbo(), num_inference_steps=100)
     ctx = model.callbacks.start(seed=1, prompt="fox", config=cfg)
     try:
         ctx.before_loop(latents=None)
         print("READY", flush=True)
-        for t in range(10):
-            time.sleep(0.1)
+        t = 0
+        while True:
+            time.sleep(0.05)
             ctx.in_loop(t=t, latents=None)
+            t += 1
     except StopImageGenerationException as exc:
         print(exc, flush=True)
     finally:
@@ -552,20 +652,70 @@ main()
 
 
 @pytest.mark.fast
-def test_subprocess_repeated_sigterm_during_cleanup_completes_gracefully():
+def test_subprocess_second_sigterm_forces_immediate_exit_during_slow_step():
+    script = """
+import time
+from argparse import Namespace
+from mflux.callbacks.callback_manager import CallbackManager
+from mflux.callbacks.callback_registry import CallbackRegistry
+from mflux.cli.graceful_shutdown import GracefulShutdown
+
+class Model:
+    def __init__(self):
+        self.callbacks = CallbackRegistry()
+        self.tiling_config = None
+        self.text_encoder = object()
+        self.transformer = object()
+
+@GracefulShutdown.cli_entrypoint
+def main():
+    model = Model()
+    args = Namespace(
+        battery_percentage_stop_limit=0,
+        stepwise_image_output_dir=None,
+        low_ram=False,
+        mlx_cache_limit_gb=None,
+        seed=[1],
+    )
+    CallbackManager.register_callbacks(args=args, model=model, latent_creator=None)
+    print("IN_SLOW_STEP", flush=True)
+    time.sleep(30)
+
+main()
+"""
+    proc = subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert _read_line_with_deadline(proc, time.monotonic() + 10.0).strip() == "IN_SLOW_STEP"
+        os.kill(proc.pid, signal.SIGTERM)
+        time.sleep(0.15)
+        assert proc.poll() is None  # First SIGTERM only sets flag while in the slow step.
+        t0 = time.monotonic()
+        os.kill(proc.pid, signal.SIGTERM)
+        rc = proc.wait(timeout=10)
+        elapsed = time.monotonic() - t0
+        assert rc == -signal.SIGTERM
+        assert elapsed < 3.0
+    finally:
+        _reap_subprocess(proc)
+
+
+@pytest.mark.fast
+def test_subprocess_second_sigterm_forces_immediate_exit_during_stalled_cleanup():
     script = """
 import time
 from unittest.mock import patch
+from mflux.callbacks.shutdown_state import ShutdownState
 from mflux.cli.graceful_shutdown import GracefulShutdown
 from mflux.utils.exceptions import StopImageGenerationException
 
-def slow_sync():
+def stalled_sync():
     print("CLEANUP_SYNC_START", flush=True)
-    time.sleep(0.5)
-    print("CLEANUP_SYNC_END", flush=True)
-
-def clear_done():
-    print("CLEANUP_CLEAR_DONE", flush=True)
+    time.sleep(30)
 
 @GracefulShutdown.cli_entrypoint
 def main():
@@ -573,14 +723,11 @@ def main():
         print("READY", flush=True)
         while True:
             time.sleep(0.05)
-            GracefulShutdown.raise_if_requested()
+            ShutdownState.raise_if_requested()
     except StopImageGenerationException as exc:
         print(exc, flush=True)
 
-with (
-    patch("mflux.cli.graceful_shutdown.mx.synchronize", side_effect=slow_sync),
-    patch("mflux.cli.graceful_shutdown.mx.clear_cache", side_effect=clear_done),
-):
+with patch("mflux.cli.graceful_shutdown.mx.synchronize", side_effect=stalled_sync):
     main()
 """
     proc = subprocess.Popen(
@@ -594,23 +741,18 @@ with (
         assert _read_line_with_deadline(proc, deadline).strip() == "READY"
         os.kill(proc.pid, signal.SIGTERM)
 
-        seen_sync = False
-        lines: list[str] = []
         while True:
             line = _read_line_with_deadline(proc, deadline)
-            if not line:
+            assert line != "", "subprocess exited before entering cleanup"
+            if line.strip() == "CLEANUP_SYNC_START":
                 break
-            stripped = line.strip()
-            lines.append(stripped)
-            if stripped == "CLEANUP_SYNC_START":
-                seen_sync = True
-                os.kill(proc.pid, signal.SIGTERM)
 
-        _, err = proc.communicate(timeout=15)
-        assert seen_sync
-        assert proc.returncode == 128 + signal.SIGTERM, err
-        assert "CLEANUP_SYNC_END" in lines
-        assert "CLEANUP_CLEAR_DONE" in lines
+        t0 = time.monotonic()
+        os.kill(proc.pid, signal.SIGTERM)
+        rc = proc.wait(timeout=10)
+        elapsed = time.monotonic() - t0
+        assert rc == -signal.SIGTERM
+        assert elapsed < 3.0
     finally:
         _reap_subprocess(proc)
 
@@ -683,6 +825,34 @@ main()
 
 
 @pytest.mark.fast
+def test_subprocess_piped_stdin_normalizes_crlf_and_cr_newlines():
+    script = """
+import json
+from argparse import Namespace
+from mflux.cli.graceful_shutdown import GracefulShutdown
+from mflux.utils.prompt_util import PromptUtil
+
+@GracefulShutdown.cli_entrypoint
+def main():
+    print(json.dumps(PromptUtil.read_prompt(Namespace(prompt="-", prompt_file=None))), flush=True)
+
+main()
+"""
+    proc = subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        out, err = proc.communicate(input=b"line1\r\nline2\rline3\n", timeout=10)
+        assert proc.returncode == 0, err
+        assert out.decode("utf-8").strip() == '"line1\\nline2\\nline3"'
+    finally:
+        _reap_subprocess(proc)
+
+
+@pytest.mark.fast
 def test_subprocess_invalid_utf8_stdin_raises_unicode_decode_error():
     script = """
 import sys
@@ -749,11 +919,22 @@ main()
 
 
 @pytest.mark.fast
-def test_all_callback_manager_clis_use_graceful_shutdown():
-    models_dir = Path(__file__).resolve().parents[2] / "src" / "mflux" / "models"
+def test_all_generation_project_scripts_are_wrapped_with_graceful_shutdown():
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
+    scripts: dict[str, str] = pyproject["project"]["scripts"]
+    assert NON_GENERATION_SCRIPTS <= set(scripts)
+
     missing: list[str] = []
-    for path in sorted(models_dir.glob("**/cli/*.py")):
-        src = path.read_text()
-        if "CallbackManager.register_callbacks" in src and "@GracefulShutdown.cli_entrypoint" not in src:
-            missing.append(str(path.relative_to(models_dir.parents[2])))
+    checked = 0
+    for name, target in sorted(scripts.items()):
+        if name in NON_GENERATION_SCRIPTS:
+            continue
+        module_name, attr_name = target.split(":", 1)
+        module = importlib.import_module(module_name)
+        entry_fn = getattr(module, attr_name)
+        checked += 1
+        if not (hasattr(entry_fn, "__wrapped__") and getattr(entry_fn, "_graceful_shutdown_wrapped", False)):
+            missing.append(f"{name} ({target})")
+
+    assert checked > 0
     assert missing == []
