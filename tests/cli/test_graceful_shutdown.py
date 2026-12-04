@@ -599,22 +599,39 @@ main()
 def test_every_wrapped_cli_checks_for_a_stop_at_the_top_of_each_seed():
     # A stop that arrives during one seed's decode or save must end before the next seed's
     # encoding. PromptUtil.read_prompt checks; a loop that reads no prompt calls
-    # ShutdownState.raise_if_requested itself.
+    # ShutdownState.raise_if_requested itself. The check must run on every pass, so it counts
+    # only in a plain statement (not under an if, try or with), at or before the first
+    # statement that calls generate_image. An argument of that call counts: it runs first.
     checks = {"read_prompt", "raise_if_requested"}
+    compound = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.With, ast.AsyncWith, ast.Match)
+
+    def called(statement: ast.stmt) -> set[str]:
+        return {
+            node.func.attr
+            for node in ast.walk(statement)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+        }
+
+    def checks_before_generation(loop: ast.For) -> bool:
+        for statement in loop.body:
+            names = called(statement)
+            if not isinstance(statement, compound) and names & checks:
+                return True
+            if "generate_image" in names:
+                return False
+        return False
+
+    seed_loops = 0
     missing: list[str] = []
     for path in sorted((REPO_ROOT / "src" / "mflux" / "models").glob("*/cli/*.py")):
         tree = ast.parse(path.read_text())
         for loop in ast.walk(tree):
             if not (isinstance(loop, ast.For) and isinstance(loop.target, ast.Name) and loop.target.id == "seed"):
                 continue
-            called = {
-                node.func.attr
-                for statement in loop.body
-                for node in ast.walk(statement)
-                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-            }
-            if not called & checks:
+            seed_loops += 1
+            if not checks_before_generation(loop):
                 missing.append(f"{path.relative_to(REPO_ROOT)}:{loop.lineno}")
+    assert seed_loops > 0
     assert missing == []
 
 
