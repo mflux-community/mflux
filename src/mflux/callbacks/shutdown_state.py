@@ -5,6 +5,11 @@ from typing import Any
 
 
 class ShutdownState:
+    """The CLI's graceful-shutdown owner, seen from library code.
+
+    Outside a `GracefulShutdown` context (library use, other threads), every method does nothing.
+    """
+
     _thread_state = threading.local()
 
     @classmethod
@@ -18,19 +23,15 @@ class ShutdownState:
         cls._thread_state.active = previous
 
     @classmethod
-    def is_active(cls) -> bool:
-        return cls._get_active() is not None
+    def arm(cls) -> None:
+        active = cls._get_active()
+        if active is not None:
+            active.arm()
 
     @classmethod
     def is_requested(cls) -> bool:
         active = cls._get_active()
         return active is not None and active.cancelled
-
-    @classmethod
-    def track_active(cls, *, model: Any = None, memory_saver: Any = None) -> None:
-        active = cls._get_active()
-        if active is not None:
-            active.track(model=model, memory_saver=memory_saver)
 
     @classmethod
     def raise_if_requested(cls, *, step: int | None = None, total_steps: int | None = None) -> None:

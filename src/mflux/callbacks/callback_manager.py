@@ -36,8 +36,9 @@ class CallbackManager:
 
         # Memory saver (if requested)
         memory_saver = CallbackManager._register_memory_saver(args, model)
-        ShutdownState.track_active(model=model, memory_saver=memory_saver)
-        ShutdownState.raise_if_requested()
+
+        # The model is loaded: from here a CLI's SIGTERM stops at the next step instead of at once.
+        ShutdownState.arm()
         return memory_saver
 
     @staticmethod

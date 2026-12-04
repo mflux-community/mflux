@@ -5,7 +5,6 @@ import transformers
 from huggingface_hub import snapshot_download
 from huggingface_hub.utils import LocalEntryNotFoundError
 
-from mflux.callbacks.shutdown_state import ShutdownState
 from mflux.models.common.resolution.model_revisions import ModelRevisions
 from mflux.models.common.tokenizer.tokenizer import (
     BaseTokenizer,
@@ -23,7 +22,6 @@ class TokenizerLoader:
         definition: "TokenizerDefinition",
         model_path: str,
     ) -> BaseTokenizer:
-        ShutdownState.raise_if_requested()
         tokenizer_path = TokenizerLoader._resolve_path(
             model_path=model_path,
             hf_subdir=definition.hf_subdir,
@@ -31,7 +29,6 @@ class TokenizerLoader:
             download_patterns=definition.download_patterns,
             tokenizer_class=definition.tokenizer_class,
         )
-        ShutdownState.raise_if_requested()
 
         raw_tokenizer = TokenizerLoader._load_raw_tokenizer(
             tokenizer_path=tokenizer_path,
@@ -53,7 +50,6 @@ class TokenizerLoader:
         max_length_overrides = max_length_overrides or {}
         result = {}
         for d in definitions:
-            ShutdownState.raise_if_requested()
             tokenizer = TokenizerLoader.load(d, model_path)
             if d.name in max_length_overrides:
                 tokenizer.max_length = max_length_overrides[d.name]
@@ -79,7 +75,6 @@ class TokenizerLoader:
             model_path=model_path,
             patterns=patterns,
         )
-        ShutdownState.raise_if_requested()
 
         if root_path is None:
             TokenizerLoader._raise_missing_tokenizer_error(
@@ -113,7 +108,6 @@ class TokenizerLoader:
                 model_path=model_path,
                 patterns=patterns,
             )
-            ShutdownState.raise_if_requested()
             if refreshed_root_path is not None:
                 root_path = refreshed_root_path
                 tokenizer_path, primary_load_error, primary_has_tokenizer_artifacts = (

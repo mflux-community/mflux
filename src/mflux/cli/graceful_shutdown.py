@@ -1,31 +1,44 @@
 from __future__ import annotations
 
+import ctypes
 import functools
-import gc
-import logging
+import os
 import signal
+import sys
 import threading
-import traceback
 from collections.abc import Callable
 from types import FrameType
 from typing import Any
 
-import mlx.core as mx
-
 from mflux.callbacks.shutdown_state import ShutdownState
 from mflux.utils.exceptions import StopImageGenerationException
 
-logger = logging.getLogger(__name__)
-
 
 class GracefulShutdown:
+    """Stops a generation CLI at the next denoising step when it receives SIGTERM.
+
+    SIGTERM keeps its default action until `arm()` runs, which `CallbackManager.register_callbacks`
+    does once the model is loaded. A stop during a download or a model load therefore ends the
+    process at once, as it always did. After that, the first SIGTERM only sets a flag that
+    `GenerationContext` reads at the next step: it runs the interrupt callbacks and raises
+    `StopImageGenerationException`. On the way out the process re-sends itself SIGTERM with the
+    default action, so every stop still ends by signal 15.
+
+    A Python signal handler runs only when the main thread is back in Python code, and a step
+    spends most of its time inside one `mx.eval`. A watcher thread reads the signal wakeup fd,
+    which the C-level handler writes the moment a signal arrives, so a second SIGTERM ends the
+    process at once even in the middle of a step.
+    """
+
     def __init__(self) -> None:
         self._signal_received: int | None = None
-        self._previous_handler: Any = None
-        self._handler_installed: bool = False
         self._previous_active: Any = None
-        self._model: Any = None
-        self._memory_saver: Any = None
+        self._armed = False
+        self._previous_handler: Any = None
+        self._previous_wakeup_fd = -1
+        self._wakeup_read_fd = -1
+        self._wakeup_write_fd = -1
+        self._watcher: threading.Thread | None = None
 
     @classmethod
     def cli_entrypoint(cls, fn: Callable[[], None]) -> Callable[[], None]:
@@ -37,154 +50,112 @@ class GracefulShutdown:
         setattr(wrapper, "_graceful_shutdown_wrapped", True)
         return wrapper
 
-    @classmethod
-    def is_active(cls) -> bool:
-        return ShutdownState.is_active()
-
-    @classmethod
-    def is_requested(cls) -> bool:
-        return ShutdownState.is_requested()
-
-    @classmethod
-    def track_active(cls, *, model: Any = None, memory_saver: Any = None) -> None:
-        ShutdownState.track_active(model=model, memory_saver=memory_saver)
-
-    @classmethod
-    def raise_if_requested(cls, *, step: int | None = None, total_steps: int | None = None) -> None:
-        ShutdownState.raise_if_requested(step=step, total_steps=total_steps)
-
     @property
     def cancelled(self) -> bool:
         return self._signal_received is not None
 
-    @property
-    def exit_code(self) -> int | None:
-        if self._signal_received is None:
-            return None
-        return 128 + self._signal_received
-
-    def track(self, *, model: Any = None, memory_saver: Any = None) -> None:
-        if model is not None:
-            self._model = model
-        if memory_saver is not None:
-            self._memory_saver = memory_saver
-
     def check_cancelled(self, *, step: int | None = None, total_steps: int | None = None) -> None:
         if self._signal_received is None:
             return
-        sig_name = self._format_signal_name(self._signal_received)
+        sig_name = signal.Signals(self._signal_received).name
         if step is not None and total_steps is not None:
             raise StopImageGenerationException(
                 f"Stopping image generation at step {step + 1}/{total_steps} ({sig_name})"
             )
         raise StopImageGenerationException(f"Stopping image generation ({sig_name})")
 
+    def arm(self) -> None:
+        # signal.signal and set_wakeup_fd only work on the main thread.
+        if self._armed or threading.current_thread() is not threading.main_thread():
+            return
+        self._wakeup_read_fd, self._wakeup_write_fd = os.pipe()
+        os.set_blocking(self._wakeup_write_fd, False)
+        self._previous_wakeup_fd = signal.set_wakeup_fd(self._wakeup_write_fd)
+        self._watcher = threading.Thread(
+            target=self._watch_for_second_sigterm,
+            args=(self._wakeup_read_fd,),
+            name="mflux-sigterm-watcher",
+            daemon=True,
+        )
+        self._watcher.start()
+        self._previous_handler = signal.signal(signal.SIGTERM, self._handle_signal)
+        self._armed = True
+
     def __enter__(self) -> GracefulShutdown:
         self._previous_active = ShutdownState.activate(self)
-        self._install_signal_handler()
         return self
 
     def __exit__(self, exc_type: type[BaseException] | None, exc_val: BaseException | None, exc_tb: Any) -> bool:
-        try:
-            ShutdownState.deactivate(self._previous_active)
-            self._previous_active = None
-            if (
-                self._signal_received is not None
-                and exc_type is not None
-                and issubclass(exc_type, StopImageGenerationException)
-                and exc_tb is not None
-            ):
-                # Drop frame locals (e.g. model references) before GC and cache clear run.
-                traceback.clear_frames(exc_tb)
-            should_cleanup = (
-                self._model is not None
-                or self._memory_saver is not None
-                or self._signal_received is not None
-                or exc_type is KeyboardInterrupt
-            )
-            if should_cleanup:
-                self._cleanup_resources()
-        finally:
-            self._restore_signal_handler()
-
-        # Re-evaluate after cleanup so a first SIGTERM arriving during teardown still exits 143.
-        cancelled_exit = self._signal_received is not None and (
+        ShutdownState.deactivate(self._previous_active)
+        self._previous_active = None
+        self._disarm()
+        stopped = self._signal_received is not None and (
             exc_type is None or issubclass(exc_type, StopImageGenerationException)
         )
-        if cancelled_exit:
-            if exc_val is not None:
-                print(exc_val)
-            assert self._signal_received is not None
-            raise SystemExit(128 + self._signal_received) from None
-        return False
-
-    def _install_signal_handler(self) -> None:
-        if not hasattr(signal, "SIGTERM"):
-            return
-        if threading.current_thread() is not threading.main_thread():
-            return
-        self._previous_handler = signal.getsignal(signal.SIGTERM)
-        signal.signal(signal.SIGTERM, self._handle_signal)
-        self._handler_installed = True
-
-    def _restore_signal_handler(self) -> None:
-        if not self._handler_installed:
-            return
-        signal.signal(signal.SIGTERM, self._previous_handler)
-        self._handler_installed = False
-        self._previous_handler = None
+        if not stopped:
+            return False
+        if exc_val is not None:
+            print(exc_val)
+        assert self._signal_received is not None
+        self._end_by_signal(self._signal_received)
+        return True
 
     def _handle_signal(self, signum: int, _frame: FrameType | None) -> None:
         if self._signal_received is None:
-            # First SIGTERM only sets the cancellation flag; never run MLX/GPU work in a signal handler.
-            # Hand SIGTERM back to SIG_DFL so a later SIGTERM terminates via the default handler once
-            # Python has dispatched this handler (signals during a single native call may still coalesce).
             self._signal_received = signum
-            signal.signal(signum, signal.SIG_DFL)
 
-    def _cleanup_resources(self) -> None:
-        # 1. Drain in-flight GPU work before releasing Python references.
-        self._sync_mlx()
-
-        # 2. Drop owned references and break the MemorySaver <-> model cycle.
-        try:
-            self._release_references()
-        except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
-            logger.warning("Failed to release model references during shutdown: %s", exc)
-
-        # 3. Collect unreachable model graphs and any remaining callback cycles.
-        try:
-            gc.collect()
-        except (RuntimeError, ValueError) as exc:
-            logger.warning("Garbage collection failed during shutdown: %s", exc)
-
-        # 4. Return freed Metal buffers to the OS cache.
-        self._clear_mlx_cache()
-
-    def _release_references(self) -> None:
-        memory_saver = self._memory_saver
-        self._memory_saver = None
-        self._model = None
-        if memory_saver is not None and hasattr(memory_saver, "model"):
-            memory_saver.model = None
+    def _disarm(self) -> None:
+        if not self._armed:
+            return
+        self._armed = False
+        signal.signal(signal.SIGTERM, self._previous_handler)
+        signal.set_wakeup_fd(self._previous_wakeup_fd)
+        # Closing the write end ends the watcher's read with EOF.
+        os.close(self._wakeup_write_fd)
+        if self._watcher is not None:
+            self._watcher.join(timeout=1.0)
+            self._watcher = None
+        os.close(self._wakeup_read_fd)
+        self._previous_handler = None
+        self._previous_wakeup_fd = self._wakeup_read_fd = self._wakeup_write_fd = -1
 
     @staticmethod
-    def _sync_mlx() -> None:
-        try:
-            mx.synchronize()
-        except (IndexError, RuntimeError, OSError) as exc:
-            logger.warning("MLX synchronize failed during shutdown: %s", exc)
+    def _watch_for_second_sigterm(read_fd: int) -> None:
+        seen = 0
+        while True:
+            try:
+                data = os.read(read_fd, 64)
+            except InterruptedError:
+                continue
+            except OSError:
+                return
+            if not data:
+                return
+            # The wakeup fd receives one byte, the signal number, per signal delivered.
+            seen += data.count(signal.SIGTERM)
+            if seen >= 2:
+                GracefulShutdown._kill_from_any_thread(signal.SIGTERM)
 
     @staticmethod
-    def _clear_mlx_cache() -> None:
+    def _kill_from_any_thread(signum: int) -> None:
+        # signal.signal refuses any thread but the main one, so reset the action through libc.
         try:
-            mx.clear_cache()
-        except (IndexError, RuntimeError, OSError) as exc:
-            logger.warning("MLX clear_cache failed during shutdown: %s", exc)
+            libc = ctypes.CDLL(None)
+            libc.signal.argtypes = [ctypes.c_int, ctypes.c_void_p]
+            libc.signal.restype = ctypes.c_void_p
+            libc.signal(signum, None)  # SIG_DFL
+            signal.pthread_kill(threading.get_ident(), signum)
+        finally:
+            os._exit(128 + signum)
 
     @staticmethod
-    def _format_signal_name(signum: int) -> str:
-        try:
-            return signal.Signals(signum).name
-        except ValueError:
-            return f"signal {signum}"
+    def _end_by_signal(signum: int) -> None:
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.flush()
+            except (AttributeError, OSError, ValueError):
+                pass
+        signal.signal(signum, signal.SIG_DFL)
+        signal.raise_signal(signum)
+        # Reached only if the signal is blocked.
+        raise SystemExit(128 + signum)

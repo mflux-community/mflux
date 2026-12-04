@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 import mlx.core as mx
 from mlx.utils import tree_unflatten
 
-from mflux.callbacks.shutdown_state import ShutdownState
 from mflux.cli.defaults.defaults import MFLUX_CACHE_DIR
 from mflux.models.common.resolution.path_resolution import PathResolution
 from mflux.models.common.weights.loading.loaded_weights import LoadedWeights, MetaData
@@ -36,9 +35,7 @@ class WeightLoader:
         # would mark every cached copy of a repo that keeps none at its root incomplete
         # (FLUX.2-klein-4B, the Lens VAE, keeps its under vae/), and a pattern loose enough to
         # match a config file would pass a half-downloaded snapshot as complete.
-        ShutdownState.raise_if_requested()
         root_path = PathResolution.resolve(path=repo_id, patterns=[file_pattern])
-        ShutdownState.raise_if_requested()
         if root_path is None:
             raise ValueError(f"No weights location for component '{component.name}': resolved nothing from {repo_id!r}.")  # fmt: off
         return WeightLoader.load_single_local(component=component, root_path=root_path)
@@ -65,7 +62,6 @@ class WeightLoader:
         # is still addressed by hf_subdir below (#621).
         save_subdirs = ComponentDefinition.save_subdirs(weight_definition.get_components())
 
-        ShutdownState.raise_if_requested()
         # download_patterns lets a caller supply variant-aware HF allow_patterns (e.g. Krea 2
         # Turbo vs Raw need different transformer layouts); default to the definition's list.
         root_path = PathResolution.resolve(
@@ -73,7 +69,6 @@ class WeightLoader:
             patterns=download_patterns if download_patterns is not None else weight_definition.get_download_patterns(),
             saved_subdirs=list(save_subdirs.values()),
         )
-        ShutdownState.raise_if_requested()
 
         # Every component is read from a directory under the root, so a single checkpoint file
         # used to fail on "<file>.safetensors/vae" (#869).
@@ -103,7 +98,6 @@ class WeightLoader:
         raw_weights_cache: dict[tuple, dict] = {}  # Cache by (path, loading_mode, weight_files)
 
         for component in weight_definition.get_components():
-            ShutdownState.raise_if_requested()
             weights, q_level, version = WeightLoader._load_component(
                 root_path, component, raw_weights_cache, save_subdirs[component.name]
             )

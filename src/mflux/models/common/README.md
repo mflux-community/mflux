@@ -740,14 +740,16 @@ CLIs are configured with default logging. Pass `-v`/`--verbose` to add more debu
 Logs go to stderr, so piping stdout is unaffected.
 When [rich](https://github.com/Textualize/rich) is installed and stderr is a terminal, logs become even prettier.
 
-### Graceful shutdown (`SIGTERM`)
+### Stopping a run (`SIGTERM`)
 
-Generation and upscale CLIs handle `SIGTERM` gracefully (note: `mflux-train` is excluded because training manages its own interrupt and checkpoint loop):
+Generation and upscale CLIs stop at a step boundary when they receive `SIGTERM`, instead of in the middle of a step:
 
-- **First `SIGTERM`**: sets a cancellation flag and stops at the next safe checkpoint (between snapshot resolution, tokenizer loads, and weight components during model loading; while waiting on `--prompt -` stdin; or at the next denoising step boundary). During model downloads, cancellation is checkpoint-based and does not cooperatively interrupt an in-flight `snapshot_download()` call. Registered interrupt callbacks (such as `--stepwise-image-output-dir`) run, MLX streams synchronize, model references and Metal caches are cleared, and the process exits with status **`143`** (`128 + SIGTERM`).
-- **Subprocess drivers and UIs**: previously `SIGTERM` terminated the CLI by signal 15 (`returncode == -15`). On a graceful `SIGTERM` stop, the CLI now exits normally with exit status **`143`**, and when generation is cancelled at a checkpoint it prints `Stopping image generation ... (SIGTERM)`.
-- **Second `SIGTERM`**: once Python has dispatched the first `SIGTERM` handler, `SIGTERM` is restored to `SIG_DFL`, so a subsequent `SIGTERM` terminates the process immediately by signal 15 without guaranteed cleanup. Note that Python signal dispatch can be delayed while blocked inside a single long native call, during which repeated `SIGTERM` signals may be coalesced until that call returns.
-- **During VAE decode or image save**: if `SIGTERM` arrives after denoising finishes (during VAE decode or saving), the output image (and `--metadata` sidecar) or `--stepwise-image-output-dir` composite may still be written before the CLI exits with status `143`.
+- **Before the model is loaded** (parsing, reading `--prompt -`, downloading, loading weights), `SIGTERM` ends the process at once, as it always did.
+- **After the model is loaded**, the first `SIGTERM` stops the run at the next denoising step. The interrupt callbacks run (so `--stepwise-image-output-dir` writes its composite), the CLI prints `Stopping image generation at step N/M (SIGTERM)`, and the process ends by `SIGTERM`. A shell reports exit status `143`; Python's `subprocess` reports `returncode == -15`, as before.
+- **A second `SIGTERM`** ends the process at once, even in the middle of a step. It also ends by `SIGTERM`, so a caller sees the same result either way.
+- **After the last step** (VAE decode and save), a `SIGTERM` lets the image, and its `--metadata` sidecar, finish writing before the process ends by `SIGTERM`. A caller that stops a run near its end should check for the output file rather than trust the exit status.
+
+`mflux-train` is not covered: it has its own interrupt and checkpoint handling.
 
 ---
 
