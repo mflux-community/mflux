@@ -4,6 +4,7 @@ from pathlib import Path
 
 from mflux.callbacks.callback_manager import CallbackManager
 from mflux.cli.defaults import defaults as ui_defaults
+from mflux.cli.graceful_shutdown import GracefulShutdown
 from mflux.cli.parser.parsers import CommandLineParser, lora_init_kwargs_from_args
 from mflux.models.common.config.model_config import ModelConfig
 from mflux.models.common.resolution.config_resolution import ConfigResolution
@@ -86,6 +87,7 @@ class QwenImageEditCommand:
         return ui_defaults.GUIDANCE_SCALE_KONTEXT if args.guidance is None else args.guidance
 
 
+@GracefulShutdown.cli_entrypoint
 def main():
     # 0. Parse command line arguments
     parser = build_parser()

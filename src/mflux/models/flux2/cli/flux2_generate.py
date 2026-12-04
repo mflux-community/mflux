@@ -1,6 +1,7 @@
 from argparse import Namespace
 
 from mflux.callbacks.callback_manager import CallbackManager
+from mflux.cli.graceful_shutdown import GracefulShutdown
 from mflux.cli.parser.parsers import CommandLineParser, lora_init_kwargs_from_args
 from mflux.models.common.compute_precision import ComputePrecision
 from mflux.models.common.config.model_config import AVAILABLE_MODELS, ModelConfig
@@ -150,6 +151,7 @@ class Flux2Command:
             raise ValueError("--guidance is only supported for FLUX.2 base models. Use --guidance 1.0, or declare a base checkpoint with --base-model.")  # fmt: off
 
 
+@GracefulShutdown.cli_entrypoint
 def main():
     # 0. Parse command line arguments
     parser = build_parser()
