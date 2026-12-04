@@ -744,8 +744,9 @@ When [rich](https://github.com/Textualize/rich) is installed and stderr is a ter
 
 Generation and upscale CLIs stop at a step boundary when they receive `SIGTERM`, instead of in the middle of a step:
 
-- **Before the model is loaded** (parsing, reading `--prompt -`, downloading, loading weights), `SIGTERM` ends the process at once, as it always did.
-- **After the model is loaded**, the first `SIGTERM` stops the run at the next denoising step. The interrupt callbacks run (so `--stepwise-image-output-dir` writes its composite), the CLI prints `Stopping image generation at step N/M (SIGTERM)`, and the process ends by `SIGTERM`. A shell reports exit status `143`; Python's `subprocess` reports `returncode == -15`, as before.
+- **Before the model is loaded** (parsing, downloading, loading weights), `SIGTERM` ends the process at once, as it always did.
+- **While waiting on `--prompt -`**, `SIGTERM` ends the wait at once, and the process ends by `SIGTERM`.
+- **After the model is loaded**, the first `SIGTERM` stops the run at the next denoising step. The interrupt callbacks run (so `--stepwise-image-output-dir` adds the step it stopped at to its images and composite), the CLI prints `Stopping image generation at step N/M (SIGTERM)`, and the process ends by `SIGTERM`. A shell reports exit status `143`; Python's `subprocess` reports `returncode == -15`, as before. A `SIGTERM` that arrives before the first step (during text encoding, or between seeds) prints `Stopping image generation (SIGTERM)` instead, with no interrupt callbacks. A download that starts after the model is loaded, such as the `--pid-decode` decoder or a ControlNet preprocessor, finishes before the run stops.
 - **A second `SIGTERM`** ends the process at once, even in the middle of a step. It also ends by `SIGTERM`, so a caller sees the same result either way.
 - **After the last step** (VAE decode and save), a `SIGTERM` lets the image, and its `--metadata` sidecar, finish writing before the process ends by `SIGTERM`. A caller that stops a run near its end should check for the output file rather than trust the exit status.
 

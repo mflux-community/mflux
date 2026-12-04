@@ -6,7 +6,8 @@ import os
 import signal
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from types import FrameType
 from typing import Any
 
@@ -32,6 +33,7 @@ class GracefulShutdown:
 
     def __init__(self) -> None:
         self._signal_received: int | None = None
+        self._interruptible_depth = 0
         self._previous_active: Any = None
         self._armed = False
         self._previous_handler: Any = None
@@ -68,6 +70,9 @@ class GracefulShutdown:
         # signal.signal and set_wakeup_fd only work on the main thread.
         if self._armed or threading.current_thread() is not threading.main_thread():
             return
+        # A parent that started us with SIGTERM ignored keeps it ignored.
+        if signal.getsignal(signal.SIGTERM) is signal.SIG_IGN:
+            return
         self._wakeup_read_fd, self._wakeup_write_fd = os.pipe()
         os.set_blocking(self._wakeup_write_fd, False)
         self._previous_wakeup_fd = signal.set_wakeup_fd(self._wakeup_write_fd)
@@ -80,6 +85,15 @@ class GracefulShutdown:
         self._watcher.start()
         self._previous_handler = signal.signal(signal.SIGTERM, self._handle_signal)
         self._armed = True
+
+    @contextmanager
+    def interruptible(self) -> Iterator[None]:
+        self.check_cancelled()
+        self._interruptible_depth += 1
+        try:
+            yield
+        finally:
+            self._interruptible_depth -= 1
 
     def __enter__(self) -> GracefulShutdown:
         self._previous_active = ShutdownState.activate(self)
@@ -103,6 +117,9 @@ class GracefulShutdown:
     def _handle_signal(self, signum: int, _frame: FrameType | None) -> None:
         if self._signal_received is None:
             self._signal_received = signum
+        if self._interruptible_depth > 0:
+            self._interruptible_depth = 0
+            self.check_cancelled()
 
     def _disarm(self) -> None:
         if not self._armed:

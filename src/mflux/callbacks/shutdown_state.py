@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from typing import Any
 
 
@@ -27,6 +29,15 @@ class ShutdownState:
         active = cls._get_active()
         if active is not None:
             active.arm()
+
+    @classmethod
+    @contextmanager
+    def interruptible(cls) -> Iterator[None]:
+        # Around a blocking read that no step check can reach: a SIGTERM inside it raises
+        # StopImageGenerationException at once instead of waiting for the read to return.
+        active = cls._get_active()
+        with active.interruptible() if active is not None else nullcontext():
+            yield
 
     @classmethod
     def is_requested(cls) -> bool:

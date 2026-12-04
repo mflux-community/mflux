@@ -118,6 +118,8 @@ def _armed_shutdown():
     with patch.object(GracefulShutdown, "_end_by_signal", side_effect=ended_by.append):
         with GracefulShutdown() as shutdown:
             shutdown.arm()
+            # arm() does nothing off the main thread; an unarmed SIGTERM would end pytest.
+            assert signal.getsignal(signal.SIGTERM) == shutdown._handle_signal
             yield shutdown, ended_by
 
 
@@ -127,9 +129,10 @@ def _wakeup_fd() -> int:
     return current
 
 
-def _start(script: str) -> subprocess.Popen[str]:
+def _start(script: str, stdin: int | None = None) -> subprocess.Popen[str]:
     return subprocess.Popen(
         [sys.executable, "-c", SUBPROCESS_PREAMBLE + script],
+        stdin=stdin,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -442,6 +445,95 @@ main()
         proc.communicate(timeout=10)
         assert proc.returncode == -signal.SIGTERM
         assert time.monotonic() - started < 3.0
+    finally:
+        _reap(proc)
+
+
+@pytest.mark.fast
+def test_subprocess_sigterm_ends_a_wait_on_prompt_stdin_after_arming():
+    # Most CLIs read `--prompt -` inside the seed loop, after the model is loaded.
+    proc = _start(
+        """
+from mflux.utils.exceptions import PromptFileReadError
+from mflux.utils.prompt_util import PromptUtil
+
+@GracefulShutdown.cli_entrypoint
+def main():
+    CallbackManager.register_callbacks(args=ARGS, model=Model(), latent_creator=None)
+    print("READING_STDIN", flush=True)
+    try:
+        PromptUtil.read_prompt(Namespace(prompt="-", prompt_file=None))
+    except (StopImageGenerationException, PromptFileReadError) as exc:
+        print(exc, flush=True)
+    print("CLI_RETURNED", flush=True)
+
+main()
+""",
+        stdin=subprocess.PIPE,  # Left open, as a stalled producer leaves it.
+    )
+    try:
+        _wait_for_line(proc, "READING_STDIN")
+        time.sleep(0.2)
+        started = time.monotonic()
+        os.kill(proc.pid, signal.SIGTERM)
+        assert proc.stdout is not None
+        proc.wait(timeout=10)
+        out = proc.stdout.read()
+        assert proc.returncode == -signal.SIGTERM
+        assert time.monotonic() - started < 3.0
+        assert "Stopping image generation (SIGTERM)" in out
+        assert "CLI_RETURNED" in out
+    finally:
+        _reap(proc)
+
+
+@pytest.mark.fast
+def test_subprocess_piped_prompt_stdin_still_reads_normally():
+    script = (
+        SUBPROCESS_PREAMBLE
+        + """
+from mflux.utils.prompt_util import PromptUtil
+
+@GracefulShutdown.cli_entrypoint
+def main():
+    CallbackManager.register_callbacks(args=ARGS, model=Model(), latent_creator=None)
+    print(repr(PromptUtil.read_prompt(Namespace(prompt="-", prompt_file=None))), flush=True)
+
+main()
+"""
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], input="a fox\nin snow\n", capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == repr("a fox\nin snow")
+
+
+@pytest.mark.fast
+def test_subprocess_inherited_ignored_sigterm_stays_ignored():
+    proc = _start("""
+import signal
+signal.signal(signal.SIGTERM, signal.SIG_IGN)  # As `trap '' TERM` in a parent shell leaves it.
+
+@GracefulShutdown.cli_entrypoint
+def main():
+    model = Model()
+    CallbackManager.register_callbacks(args=ARGS, model=model, latent_creator=None)
+    ctx = model.callbacks.start(seed=1, prompt="fox", config=CONFIG)
+    print("READY", flush=True)
+    for t in range(20):
+        time.sleep(0.05)
+        ctx.in_loop(t=t, latents=None)
+    print("FINISHED", flush=True)
+
+main()
+""")
+    try:
+        _wait_for_line(proc, "READY")
+        os.kill(proc.pid, signal.SIGTERM)
+        out, err = proc.communicate(timeout=15)
+        assert proc.returncode == 0, err
+        assert "FINISHED" in out
     finally:
         _reap(proc)
 
