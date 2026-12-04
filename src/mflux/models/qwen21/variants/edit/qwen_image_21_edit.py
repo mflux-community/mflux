@@ -10,6 +10,7 @@ import numpy as np
 from mlx import nn
 from PIL import Image
 
+from mflux.callbacks.shutdown_state import ShutdownState
 from mflux.models.common.config import ModelConfig
 from mflux.models.common.config.config import Config
 from mflux.models.common.step_cache.step_cache import StepCache as StepReuse
@@ -290,7 +291,8 @@ class QwenImage21Edit(nn.Module):
         # run's mask and rewritten prompt: both are deterministic per source.
         verification = self._verify_output(original_prompt, source, image.image)
         retries = 0
-        while not verification.get("verified") and retries < verify_retries:
+        # A pending stop keeps the image already made instead of starting a retry that would stop.
+        while not verification.get("verified") and retries < verify_retries and not ShutdownState.is_requested():
             retries += 1
             logger.info("verify failed (%s); retry %d/%d", verification, retries, verify_retries)
             retry_image = self.generate_image(

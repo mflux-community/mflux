@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 from mflux.callbacks.callback_manager import CallbackManager
+from mflux.callbacks.shutdown_state import ShutdownState
 from mflux.cli.graceful_shutdown import GracefulShutdown
 from mflux.cli.parser.parsers import CommandLineParser
 from mflux.models.common.config.model_config import ModelConfig
@@ -140,6 +141,7 @@ def main() -> None:
         # 5. Upscale the image for each seed
         for image_path in image_paths:
             for seed in args.seed:
+                ShutdownState.raise_if_requested()  # A stop during the last seed's save ends here.
                 result = model.generate_image(
                     seed=seed,
                     image_path=image_path,

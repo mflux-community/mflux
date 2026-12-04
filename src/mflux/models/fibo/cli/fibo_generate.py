@@ -1,4 +1,5 @@
 from mflux.callbacks.callback_manager import CallbackManager
+from mflux.callbacks.shutdown_state import ShutdownState
 from mflux.cli.defaults import defaults as ui_defaults
 from mflux.cli.graceful_shutdown import GracefulShutdown
 from mflux.cli.parser.parsers import CommandLineParser
@@ -70,6 +71,7 @@ def main():
         )
 
         for seed in args.seed:
+            ShutdownState.raise_if_requested()  # A stop during the last seed's save ends here.
             # 3. Generate an image for each seed value
             image = fibo.generate_image(
                 seed=seed,

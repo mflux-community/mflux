@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from mflux.callbacks.callback_manager import CallbackManager
+from mflux.callbacks.shutdown_state import ShutdownState
 from mflux.cli.defaults import defaults as ui_defaults
 from mflux.cli.graceful_shutdown import GracefulShutdown
 from mflux.cli.parser.parsers import CommandLineParser
@@ -131,6 +132,7 @@ def main():
             reference_image_path=args.image_path,
         )
         for seed in args.seed:
+            ShutdownState.raise_if_requested()  # A stop during the last seed's save ends here.
             image = fibo_edit.generate_image(
                 seed=seed,
                 prompt=json_prompt,

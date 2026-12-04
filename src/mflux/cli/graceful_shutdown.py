@@ -88,9 +88,10 @@ class GracefulShutdown:
 
     @contextmanager
     def interruptible(self) -> Iterator[None]:
-        self.check_cancelled()
+        # Count the region before checking the flag, so a SIGTERM between the two still raises.
         self._interruptible_depth += 1
         try:
+            self.check_cancelled()
             yield
         finally:
             self._interruptible_depth -= 1
@@ -118,7 +119,6 @@ class GracefulShutdown:
         if self._signal_received is None:
             self._signal_received = signum
         if self._interruptible_depth > 0:
-            self._interruptible_depth = 0
             self.check_cancelled()
 
     def _disarm(self) -> None:

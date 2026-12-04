@@ -22,6 +22,7 @@ from mflux.cli.graceful_shutdown import GracefulShutdown
 from mflux.models.common.config.config import Config
 from mflux.models.common.config.model_config import ModelConfig
 from mflux.utils.exceptions import StopImageGenerationException
+from mflux.utils.prompt_util import PromptUtil
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 NON_GENERATION_SCRIPTS = {
@@ -283,6 +284,36 @@ def test_generation_context_before_and_after_loop_without_steps_cancel_on_sigter
 
     assert ended_by == [signal.SIGTERM]
     assert recorder.events == []
+
+
+@pytest.mark.fast
+def test_sigterm_inside_an_interruptible_region_raises_at_once():
+    with _armed_shutdown() as (shutdown, ended_by):
+        with pytest.raises(StopImageGenerationException, match=r"Stopping image generation \(SIGTERM\)"):
+            with ShutdownState.interruptible():
+                os.kill(os.getpid(), signal.SIGTERM)
+                time.sleep(5)  # Stands in for a blocking read; the handler raises out of it.
+        assert shutdown._interruptible_depth == 0
+        # A region entered after the stop raises before its body runs.
+        entered = []
+        with pytest.raises(StopImageGenerationException):
+            with ShutdownState.interruptible():
+                entered.append(True)
+        assert entered == []
+        assert shutdown._interruptible_depth == 0
+
+    assert ended_by == [signal.SIGTERM]
+
+
+@pytest.mark.fast
+def test_read_prompt_stops_a_new_seed_when_a_stop_is_pending():
+    with _armed_shutdown() as (_, ended_by):
+        assert PromptUtil.read_prompt(Namespace(prompt="a fox", prompt_file=None)) == "a fox"
+        os.kill(os.getpid(), signal.SIGTERM)
+        with pytest.raises(StopImageGenerationException):
+            PromptUtil.read_prompt(Namespace(prompt="a fox", prompt_file=None))
+
+    assert ended_by == [signal.SIGTERM]
 
 
 @pytest.mark.fast
@@ -562,6 +593,29 @@ main()
 """)
     assert actual_rc == expected_rc
     assert actual_rc != 0
+
+
+@pytest.mark.fast
+def test_every_wrapped_cli_checks_for_a_stop_at_the_top_of_each_seed():
+    # A stop that arrives during one seed's decode or save must end before the next seed's
+    # encoding. PromptUtil.read_prompt checks; a loop that reads no prompt calls
+    # ShutdownState.raise_if_requested itself.
+    checks = {"read_prompt", "raise_if_requested"}
+    missing: list[str] = []
+    for path in sorted((REPO_ROOT / "src" / "mflux" / "models").glob("*/cli/*.py")):
+        tree = ast.parse(path.read_text())
+        for loop in ast.walk(tree):
+            if not (isinstance(loop, ast.For) and isinstance(loop.target, ast.Name) and loop.target.id == "seed"):
+                continue
+            called = {
+                node.func.attr
+                for statement in loop.body
+                for node in ast.walk(statement)
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            }
+            if not called & checks:
+                missing.append(f"{path.relative_to(REPO_ROOT)}:{loop.lineno}")
+    assert missing == []
 
 
 @pytest.mark.fast

@@ -12,6 +12,9 @@ logger = logging.getLogger(__name__)
 class PromptUtil:
     @staticmethod
     def read_prompt(args: Namespace) -> str:
+        # Seed loops read the prompt first: a stop that arrived during the previous seed's
+        # decode or save ends here, before the next seed's encoding.
+        ShutdownState.raise_if_requested()
         # Handle stdin input when prompt is "-"
         if args.prompt == "-":
             try:
