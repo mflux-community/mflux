@@ -17,7 +17,7 @@ class LoKrLinear(nn.Module):
     ):
         output_dims, input_dims = linear.weight.shape
         if isinstance(linear, nn.QuantizedLinear):
-            input_dims *= 32 // linear.bits
+            input_dims = input_dims * 32 // linear.bits
 
         lokr_linear = LoKrLinear(
             linear=linear,
