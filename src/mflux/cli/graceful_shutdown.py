@@ -73,17 +73,33 @@ class GracefulShutdown:
         # A parent that started us with SIGTERM ignored keeps it ignored.
         if signal.getsignal(signal.SIGTERM) is signal.SIG_IGN:
             return
-        self._wakeup_read_fd, self._wakeup_write_fd = os.pipe()
-        os.set_blocking(self._wakeup_write_fd, False)
-        self._previous_wakeup_fd = signal.set_wakeup_fd(self._wakeup_write_fd)
-        self._watcher = threading.Thread(
-            target=self._watch_for_second_sigterm,
-            args=(self._wakeup_read_fd,),
-            name="mflux-sigterm-watcher",
-            daemon=True,
-        )
-        self._watcher.start()
-        self._previous_handler = signal.signal(signal.SIGTERM, self._handle_signal)
+        read_fd, write_fd = os.pipe()
+        previous_wakeup_fd: int | None = None
+        watcher: threading.Thread | None = None
+        try:
+            os.set_blocking(write_fd, False)
+            previous_wakeup_fd = signal.set_wakeup_fd(write_fd)
+            watcher = threading.Thread(
+                target=self._watch_for_second_sigterm,
+                args=(read_fd,),
+                name="mflux-sigterm-watcher",
+                daemon=True,
+            )
+            watcher.start()
+            previous_handler = signal.signal(signal.SIGTERM, self._handle_signal)
+        except BaseException:
+            # Undo the steps that ran, so a failed arm leaves the wakeup fd as it was and no pipe open.
+            if previous_wakeup_fd is not None:
+                signal.set_wakeup_fd(previous_wakeup_fd)
+            os.close(write_fd)  # Ends a started watcher's read with EOF.
+            if watcher is not None and watcher.is_alive():
+                watcher.join(timeout=1.0)
+            os.close(read_fd)
+            raise
+        self._wakeup_read_fd, self._wakeup_write_fd = read_fd, write_fd
+        self._previous_wakeup_fd = previous_wakeup_fd
+        self._watcher = watcher
+        self._previous_handler = previous_handler
         self._armed = True
 
     @contextmanager

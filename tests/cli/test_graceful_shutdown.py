@@ -190,6 +190,35 @@ def test_sigterm_keeps_its_default_action_until_armed_and_is_restored_after():
 
 
 @pytest.mark.fast
+def test_a_failed_arm_closes_its_pipe_and_restores_the_wakeup_fd():
+    original_handler = signal.getsignal(signal.SIGTERM)
+    original_wakeup_fd = _wakeup_fd()
+    pipes: list[tuple[int, int]] = []
+    real_pipe = os.pipe
+
+    def recording_pipe() -> tuple[int, int]:
+        pipes.append(real_pipe())
+        return pipes[-1]
+
+    with GracefulShutdown() as shutdown:
+        with (
+            patch.object(os, "pipe", side_effect=recording_pipe),
+            patch.object(signal, "signal", side_effect=OSError("refused")),
+        ):
+            with pytest.raises(OSError, match="refused"):
+                shutdown.arm()
+        assert not shutdown._armed
+
+    assert len(pipes) == 1
+    for fd in pipes[0]:
+        with pytest.raises(OSError):
+            os.fstat(fd)
+    assert signal.getsignal(signal.SIGTERM) == original_handler
+    assert _wakeup_fd() == original_wakeup_fd
+    assert not any(t.name == "mflux-sigterm-watcher" for t in threading.enumerate())
+
+
+@pytest.mark.fast
 def test_register_callbacks_arms_only_inside_a_cli():
     original_handler = signal.getsignal(signal.SIGTERM)
     model = Namespace(callbacks=CallbackRegistry(), tiling_config=None)
