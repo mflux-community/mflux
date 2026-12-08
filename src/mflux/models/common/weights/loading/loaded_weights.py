@@ -20,11 +20,8 @@ class LoadedWeights:
         return self.components.get(name)
 
     def dense_component(self, name: str) -> dict | None:
-        # The tree a component was loaded from, when the checkpoint stores it unquantized.
-        # With -q the model is quantized from these weights at load, and a baked LoRA is
-        # folded into them rather than onto the quantized grid. A component stored with
-        # per-layer quantization (`.scales` present) is not dense either, even when the
-        # checkpoint carries no single global quantization level.
+        # Dense weights only. With -q the model quantizes from these at load and
+        # a baked LoRA folds in here; stored quantization (`.scales` present) is not dense.
         if self.meta_data is not None and self.meta_data.quantization_level is not None:
             return None
         component = self.components.get(name)

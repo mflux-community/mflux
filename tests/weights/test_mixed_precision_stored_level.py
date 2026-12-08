@@ -77,3 +77,65 @@ class TestMixedPrecisionWithoutGlobalLevel:
             meta_data=MetaData(quantization_level=None),
         )
         assert weights.dense_component("transformer") is None
+
+
+class _IrisLikeBlock(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.adaln = nn.Linear(64, 64)
+        self.q = nn.Linear(64, 64)
+
+    def __call__(self, x):
+        return self.adaln(x) + self.q(x)
+
+
+class _IrisLike(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.pixel_blocks = [_IrisLikeBlock()]
+
+    def __call__(self, x):
+        return self.pixel_blocks[0](x)
+
+
+class _IrisLikeDefinition:
+    quantization_group_size = 64
+
+    @staticmethod
+    def get_components():
+        return [ComponentDefinition(name="transformer", hf_subdir="transformer")]
+
+    @staticmethod
+    def quantization_predicate(path, module, bits=None):
+        if not hasattr(module, "to_quantized"):
+            return False
+        # Mirrors Iris: adaLN projections stay dense at 4 bits and below when
+        # quantizing on load. That must not veto a layer stored at 8 bits.
+        if path.endswith(".adaln") and bits is not None and bits <= 4:
+            return False
+        return True
+
+
+@pytest.mark.fast
+class TestStoredShapesBeatOnLoadExclusions:
+    def test_adaln_stored_at_8bit_under_nominal_4(self):
+        saved = _IrisLike()
+        block = saved.pixel_blocks[0]
+        block.adaln = block.adaln.to_quantized(bits=8, group_size=64)
+        block.q = block.q.to_quantized(bits=4, group_size=64)
+        weights = LoadedWeights(
+            components={"transformer": saved.parameters()},
+            meta_data=MetaData(quantization_level=None),
+        )
+        model = _IrisLike()
+        WeightApplier.apply_and_quantize(weights, {"transformer": model}, None, _IrisLikeDefinition)
+
+        got = model.pixel_blocks[0]
+        assert isinstance(got.adaln, nn.QuantizedLinear)
+        assert got.adaln.bits == 8
+        assert isinstance(got.q, nn.QuantizedLinear)
+        assert got.q.bits == 4
+
+        mx.random.seed(0)
+        x = mx.random.normal((2, 64))
+        assert mx.allclose(model(x), saved(x))

@@ -63,22 +63,25 @@ class WeightApplier:
         # input_dims / group_size wide) with no assumption about either.
         # Uniform saves resolve to the global level as before; mixed saves
         # reconstruct correctly instead of failing shape validation on update.
+        # A saved `.scales` tensor is authoritative: bits-aware exclusions in
+        # the base predicate apply to dense weights, not to stored layers.
         def predicate(path: str, module):
-            base = base_predicate(path, module) if base_predicate else hasattr(module, "to_quantized")
-            if not base:
-                return False
             scales = WeightApplier._nested_get(component_weights, f"{path}.scales")
             if scales is None:
                 return False  # layer was saved unquantized
+
+            def base():
+                return base_predicate(path, module) if base_predicate else hasattr(module, "to_quantized")
+
             stored_weight = WeightApplier._nested_get(component_weights, f"{path}.weight")
             stored_shape = getattr(stored_weight, "shape", None)
             scales_shape = getattr(scales, "shape", None)
             module_shape = getattr(getattr(module, "weight", None), "shape", None)
             if not stored_shape or not scales_shape or not module_shape:
-                return base
+                return base()
             input_dims = module_shape[-1]
             if input_dims == 0 or scales_shape[-1] == 0:
-                return base
+                return base()
             bits = stored_shape[-1] * 32 / input_dims
             group_size = input_dims / scales_shape[-1]
             if bits in _INFERABLE_BITS and group_size in _INFERABLE_GROUP_SIZES:
@@ -87,7 +90,7 @@ class WeightApplier:
             # holds another, so update() may reject it later. Say so here, where the shapes
             # that did not add up are still in hand.
             print(f"⚠️  Could not read the stored quantization of {path} (bits={bits}, group_size={group_size})")
-            return base
+            return base()
 
         return predicate
 
@@ -108,8 +111,7 @@ class WeightApplier:
 
     @staticmethod
     def _nominal_stored_bits(weights, models, components=None) -> int:
-        # Fallback level for nn.quantize when every stored layer is structured
-        # by _stored_layer_predicate: the most common inferred per-layer bits.
+        # Nominal fallback for nn.quantize: most common stored bits.
         votes: Counter[int] = Counter()
         for name, model in models.items():
             component_weights = WeightApplier._component_store_weights(weights, name, components)
@@ -156,10 +158,8 @@ class WeightApplier:
         if warning:
             print(f"⚠️  {warning}")
 
-        # A checkpoint can store per-layer precision with no single global level
-        # (metadata level None while .scales tensors are present). Structure
-        # those layers from their stored shapes instead of updating packed
-        # tensors into unquantized modules.
+        # No global level, but .scales present: a mixed-precision save.
+        # Infer a nominal level and let the stored branch below structure it.
         stored = stored_q is not None
         if bits is None and WeightApplier._has_stored_quantization(
             WeightApplier._component_store_weights(weights, component.name, {component.name: component})
@@ -202,10 +202,8 @@ class WeightApplier:
         if warning:
             print(f"⚠️  {warning}")
 
-        # A checkpoint can store per-layer precision with no single global level
-        # (metadata level None while .scales tensors are present). Structure
-        # those layers from their stored shapes instead of updating packed
-        # tensors into unquantized modules.
+        # No global level, but .scales present: a mixed-precision save.
+        # Infer a nominal level and let the stored branch below structure it.
         stored = stored_q is not None
         if bits is None and any(
             WeightApplier._has_stored_quantization(WeightApplier._component_store_weights(weights, name, components))
