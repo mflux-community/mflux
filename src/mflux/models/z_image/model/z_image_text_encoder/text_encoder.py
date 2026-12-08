@@ -58,16 +58,21 @@ class TextEncoder(nn.Module):
         return all_hidden_states[-2].astype(ModelConfig.precision)
 
     @staticmethod
-    def _get_causal_mask(attention_mask, batch_size, hidden_states, seq_len):
+    def _get_causal_mask(
+        attention_mask: mx.array | None,
+        batch_size: int,
+        hidden_states: mx.array,
+        seq_len: int,
+    ) -> mx.array | str | None:
+        if attention_mask is None:
+            return "causal" if seq_len > 1 else None
         causal_mask = TextEncoder._create_causal_mask(seq_len, hidden_states.dtype)
-        if attention_mask is not None:
-            padding_mask = mx.where(
-                attention_mask[:, None, None, :] == 1,
-                mx.zeros((batch_size, 1, 1, seq_len), dtype=hidden_states.dtype),
-                mx.full((batch_size, 1, 1, seq_len), float("-inf"), dtype=hidden_states.dtype),
-            )
-            causal_mask = causal_mask + padding_mask
-        return causal_mask
+        padding_mask = mx.where(
+            attention_mask[:, None, None, :] == 1,
+            mx.zeros((batch_size, 1, 1, seq_len), dtype=hidden_states.dtype),
+            mx.full((batch_size, 1, 1, seq_len), float("-inf"), dtype=hidden_states.dtype),
+        )
+        return causal_mask + padding_mask
 
     @staticmethod
     def _create_causal_mask(seq_len: int, dtype: mx.Dtype) -> mx.array:

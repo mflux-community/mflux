@@ -16,10 +16,24 @@ class PromptEncoder:
         text_encoder: TextEncoder,
     ) -> mx.array:
         output = tokenizer.tokenize(prompt)
-        cap_feats = text_encoder(output.input_ids, output.attention_mask)
         num_valid = int(mx.sum(output.attention_mask[0]).item())
         PromptEncoder._warn_if_truncated(num_valid, getattr(tokenizer, "max_length", None))
-        return cap_feats[0, :num_valid, :]
+        input_ids, attention_mask = PromptEncoder._trim_right_padding(
+            output.input_ids, output.attention_mask, num_valid
+        )
+        return text_encoder(input_ids, attention_mask)[0, :num_valid, :]
+
+    @staticmethod
+    def _trim_right_padding(
+        input_ids: mx.array,
+        attention_mask: mx.array,
+        num_valid: int,
+    ) -> tuple[mx.array, mx.array | None]:
+        # Under causal masking, trailing pad tokens cannot affect the leading valid tokens.
+        if input_ids.shape[0] == 1 and 0 < num_valid <= input_ids.shape[1]:
+            if num_valid == input_ids.shape[1] or int(mx.sum(attention_mask[0, :num_valid]).item()) == num_valid:
+                return input_ids[:, :num_valid], None
+        return input_ids, attention_mask
 
     @staticmethod
     def _warn_if_truncated(num_valid: int, max_length: int | None) -> None:
