@@ -160,3 +160,24 @@ def test_z_image_prompt_encoder_with_small_text_encoder_matches_padded_output() 
     padded_ref = small_encoder(raw.input_ids, raw.attention_mask)[0, :4, :]
     trimmed = PromptEncoder.encode_prompt("fox", tok, small_encoder)
     assert mx.allclose(trimmed.astype(mx.float32), padded_ref.astype(mx.float32), atol=1e-5)
+
+
+@pytest.mark.fast
+def test_z_image_text_encoder_skips_unused_final_layer() -> None:
+    mx.random.seed(1)
+    encoder = TextEncoder(
+        vocab_size=32,
+        hidden_size=16,
+        num_hidden_layers=3,
+        num_attention_heads=2,
+        num_key_value_heads=1,
+        intermediate_size=32,
+        head_dim=8,
+    )
+
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("final layer output is unused and should not run")
+
+    encoder.layers[-1] = fail_if_called
+    out = encoder(mx.array([[1, 4, 7]], dtype=mx.int32))
+    assert out.shape == (1, 3, 16)

@@ -81,9 +81,17 @@ def test_the_streamed_text_encoder_gives_the_normal_output(tmp_path):
     model = SimpleNamespace(small_text_encoder=False, text_encoder=encoder, transformer=transformer)
     ZImageInitializer._apply_ssd_stream(model, str(tmp_path), ZImageWeightDefinition)
 
+    streamer = encoder.layers[0].streamer
+    read_indices = []
+    original_read = streamer.read
+    streamer.read = lambda block: read_indices.append(block.index) or original_read(block)
+
     assert all(isinstance(layer, StreamedBlock) for layer in encoder.layers)
     for _ in range(2):
+        read_indices.clear()
         np.testing.assert_array_equal(np.array(encoder(ids).astype(mx.float32)), expected)
+        assert read_indices == [0, 1]
+        assert streamer.pending == {}
 
 
 def test_the_small_text_encoder_is_not_streamed(tmp_path):

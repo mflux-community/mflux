@@ -42,20 +42,17 @@ class TextEncoder(nn.Module):
         position_ids = mx.broadcast_to(mx.arange(seq_len, dtype=mx.int32)[None, :], (batch_size, seq_len))
         position_embeddings = self.rotary_emb(hidden_states, position_ids)
 
-        # Causal mask
         causal_mask = TextEncoder._get_causal_mask(attention_mask, batch_size, hidden_states, seq_len)
 
-        # Forward through layers
-        all_hidden_states = [hidden_states]
-        for layer in self.layers:
+        # Z-Image taps the penultimate hidden state (all_hidden_states[-2]); the last layer's output is unused.
+        for layer in self.layers[:-1]:
             hidden_states = layer(
                 hidden_states=hidden_states,
                 attention_mask=causal_mask,
                 position_embeddings=position_embeddings,
             )
-            all_hidden_states.append(hidden_states)
 
-        return all_hidden_states[-2].astype(ModelConfig.precision)
+        return hidden_states.astype(ModelConfig.precision)
 
     @staticmethod
     def _get_causal_mask(
