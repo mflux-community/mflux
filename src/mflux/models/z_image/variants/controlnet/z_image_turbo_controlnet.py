@@ -80,6 +80,7 @@ class ZImageTurboControlnet(nn.Module):
             prompt=prompt,
             tokenizer=self.tokenizers["z_image"],
             text_encoder=self.text_encoder,
+            prompt_cache=getattr(self, "prompt_cache", None),
         )
 
         # 3) Control encodings (1+)

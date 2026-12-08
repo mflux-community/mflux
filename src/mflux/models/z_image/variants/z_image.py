@@ -193,10 +193,12 @@ class ZImage(nn.Module):
         negative_prompt: str | None,
         guidance: float,
     ) -> tuple[mx.array, mx.array | None]:
+        prompt_cache = getattr(self, "prompt_cache", None)
         text_encodings = PromptEncoder.encode_prompt(
             prompt=prompt,
             tokenizer=self.tokenizers["z_image"],
             text_encoder=self.text_encoder,
+            prompt_cache=prompt_cache,
         )
         if guidance <= 1.0:
             return text_encodings, None
@@ -205,6 +207,7 @@ class ZImage(nn.Module):
             prompt=negative_text,
             tokenizer=self.tokenizers["z_image"],
             text_encoder=self.text_encoder,
+            prompt_cache=prompt_cache,
         )
         return text_encodings, negative_encodings
 

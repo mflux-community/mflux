@@ -124,7 +124,8 @@ for seed in args.seed:
 If you keep the model loaded, as a UI or a server does:
 
 - Register your callbacks once per loaded model; there is no unregister call.
-- Leave `CallbackManager.register_callbacks` to the command line. The memory saver it adds frees the text encoder during a single-seed run, and the transformer too when that run uses `--low-ram` or `--pid-decode`, so the model cannot be reused after it. Without it the text encoder stays loaded while the image is made, so memory peaks higher than with the command.
+- Leave `CallbackManager.register_callbacks` to the command line. The memory saver it adds frees the text encoder before denoising, and the transformer too when a single-seed run uses `--low-ram` or `--pid-decode`, so the model cannot be reused for a new prompt after it. Without it the text encoder stays loaded while the image is made, so memory peaks higher than with the command.
+- The model caches up to 32 recent prompt embeddings in `model.prompt_cache` (least-recently-used eviction). A process that stays up can clear it at any time with `model.prompt_cache.clear()`, then `gc.collect()` and `mx.clear_cache()`.
 - Flags that only `register_callbacks` applies do nothing in this script: `--low-ram`, `--mlx-cache-limit-gb`, `--vae-tiling`, `--vae-tile-size`, `--stepwise-image-output-dir` and `--battery-percentage-stop-limit`.
 - A new `--model`, `-q`, `--compute-precision` or LoRA needs a new `load()`. Drop the old model and any of your objects that hold it first (`del model`, then `gc.collect()` and `mx.clear_cache()`), so two sets of weights are never in memory at once.
 - Handle one request at a time. The parser reads `sys.argv`, so set it to the request's flags before you call `parse_args()`.
@@ -201,12 +202,11 @@ mflux-generate-z-image-turbo \
 - `mflux-save` and `save_model()` refuse a model built with the flag.
 - The first run downloads about 3.6 GB instead of the 8.0 GB Qwen3-4B `text_encoder`.
 
-The encoder is smaller, but a single CLI image does not need less memory: the CLI frees the text encoder before the denoising, and the denoising sets the peak. The saving shows when the encoder stays loaded, as with several `--seed` values, the Python API or a server. Test setup: Apple Silicon Mac, 64 GB, MLX 0.32.0, Z-Image-Turbo `-q 8` saved with `mflux-save`, 1024×1024, 9 steps.
+The encoder is smaller, but a CLI run does not need less memory: the CLI caches the prompt embeddings and frees the text encoder before denoising (including multi-seed runs), so denoising sets the peak. The saving shows when the encoder stays loaded, as in the Python API or a server. Test setup: Apple Silicon Mac, 64 GB, MLX 0.32.0, Z-Image-Turbo `-q 8` saved with `mflux-save`, 1024×1024, 9 steps.
 
 | | Qwen3-4B | `--small-text-encoder` |
 |---|---|---|
-| Peak, one image | 7.5 GB | 7.5 GB |
-| Peak, two seeds | 11.8 GB | 9.6 GB |
+| Peak, CLI | 7.5 GB | 7.5 GB |
 | Weights loaded, bf16 / `-q 8` | 20.5 / 11.0 GB | 16.1 / 8.7 GB |
 | Download of the text encoder | 8.0 GB | 3.6 GB |
 
