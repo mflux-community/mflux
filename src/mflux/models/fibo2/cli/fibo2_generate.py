@@ -6,6 +6,7 @@ from argparse import BooleanOptionalAction, Namespace
 import mlx.core as mx
 
 from mflux.callbacks.callback_manager import CallbackManager
+from mflux.callbacks.shutdown_state import ShutdownState
 from mflux.cli.graceful_shutdown import GracefulShutdown
 from mflux.cli.parser.parsers import CommandLineParser, lora_init_kwargs_from_args
 from mflux.models.common.config.model_config import ModelConfig
@@ -179,6 +180,9 @@ def main():
         run_args = copy.copy(args)
         run_args.width, run_args.height = DimensionResolver.resolve(width=args.width, height=args.height)
         for seed in args.seed:
+            # An expanded prompt skips read_prompt and its stop check, so check here: a stop during
+            # the last seed's save must end before the next seed's encoding.
+            ShutdownState.raise_if_requested()
             # 3. Generate an image for each seed value. A prompt from stdin, or a file edited between seeds, is
             # only read here, so check it before the step loop rather than end in a traceback
             prompt = expanded_prompt or PromptUtil.read_prompt(args)

@@ -595,32 +595,106 @@ main()
     assert actual_rc != 0
 
 
+# The seed-loop guard below. PromptUtil.read_prompt checks for a stop; a loop that reads no prompt
+# calls ShutdownState.raise_if_requested itself. A model's generate_image, or a CLI's
+# <Model>Command.generate, starts the seed's work.
+_STOP_CHECKS = {"read_prompt", "raise_if_requested"}
+_GENERATION_CALLS = {"generate_image", "generate"}
+_COMPOUND_STATEMENTS = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.With, ast.AsyncWith, ast.Match)
+
+
+def _method_call(node: ast.AST, names: set[str]) -> bool:
+    return isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in names
+
+
+def _may_generate(node: ast.AST) -> bool:
+    return any(_method_call(child, _GENERATION_CALLS) for child in ast.walk(node))
+
+
+def _stop_check_runs_first(node: ast.AST) -> bool | None:
+    """Walks `node` in evaluation order.
+
+    True: a stop check always runs before any generation call. False: a generation call may run
+    first. None: neither runs. A check counts only where it always runs: in `a or b()` and in
+    `b() if c else d`, b() may be skipped.
+    """
+    if isinstance(node, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef)):
+        return None  # The body runs only when called.
+    if isinstance(node, ast.BoolOp):
+        always, maybe = node.values[:1], node.values[1:]
+    elif isinstance(node, ast.IfExp):
+        always, maybe = [node.test], [node.body, node.orelse]
+    elif isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+        always, maybe = [node.generators[0].iter], [node]
+    elif isinstance(node, ast.Assign):
+        always, maybe = [node.value, *node.targets], []  # The value runs before the targets.
+    else:
+        always, maybe = list(ast.iter_child_nodes(node)), []
+    for child in always:
+        result = _stop_check_runs_first(child)
+        if result is not None:
+            return result
+    if any(_may_generate(part) for part in maybe):
+        return False
+    if _method_call(node, _STOP_CHECKS):
+        return True
+    if _method_call(node, _GENERATION_CALLS):
+        return False
+    return None
+
+
+def _seed_loop_checks_before_generation(loop: ast.For) -> bool:
+    # The check must run on every pass, so one under an if, try, with or nested loop does not count.
+    for statement in loop.body:
+        if isinstance(statement, _COMPOUND_STATEMENTS):
+            if _may_generate(statement):
+                return False
+            continue
+        result = _stop_check_runs_first(statement)
+        if result is not None:
+            return result
+    return False
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    ("body", "checks_first"),
+    [
+        ("prompt = PromptUtil.read_prompt(args)\nimage = model.generate_image(seed=seed, prompt=prompt)", True),
+        ("image = Command.generate(model, args, seed, PromptUtil.read_prompt(args))", True),
+        (
+            "ShutdownState.raise_if_requested()\n"
+            "prompt = expanded or PromptUtil.read_prompt(args)\n"
+            "image = Command.generate(model, args, seed, prompt)",
+            True,
+        ),
+        # read_prompt is skipped whenever `expanded` is truthy.
+        (
+            "prompt = expanded or PromptUtil.read_prompt(args)\nimage = Command.generate(model, args, seed, prompt)",
+            False,
+        ),
+        (
+            'prompt = PromptUtil.read_prompt(args) if False else "fox"\nimage = model.generate_image(prompt=prompt)',
+            False,
+        ),
+        ("image = Command.generate(model, args, seed, expanded or PromptUtil.read_prompt(args))", False),
+        # In one statement, the generation call runs before the check.
+        ("image, _ = model.generate_image(seed=seed), ShutdownState.raise_if_requested()", False),
+        ("image = Command.generate(model, args, seed, prompt)\nShutdownState.raise_if_requested()", False),
+        ("if seed:\n    ShutdownState.raise_if_requested()\nimage = model.generate_image(seed=seed)", False),
+        ("check = lambda: ShutdownState.raise_if_requested()\nimage = model.generate_image(seed=seed)", False),
+    ],
+)
+def test_seed_loop_guard_counts_only_a_check_that_runs_before_generation(body: str, checks_first: bool):
+    source = "for seed in seeds:\n" + "".join(f"    {line}\n" for line in body.splitlines())
+    loop = ast.parse(source).body[0]
+    assert isinstance(loop, ast.For)
+    assert _seed_loop_checks_before_generation(loop) is checks_first
+
+
 @pytest.mark.fast
 def test_every_wrapped_cli_checks_for_a_stop_at_the_top_of_each_seed():
-    # A stop that arrives during one seed's decode or save must end before the next seed's
-    # encoding. PromptUtil.read_prompt checks; a loop that reads no prompt calls
-    # ShutdownState.raise_if_requested itself. The check must run on every pass, so it counts
-    # only in a plain statement (not under an if, try or with), at or before the first
-    # statement that calls generate_image. An argument of that call counts: it runs first.
-    checks = {"read_prompt", "raise_if_requested"}
-    compound = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.With, ast.AsyncWith, ast.Match)
-
-    def called(statement: ast.stmt) -> set[str]:
-        return {
-            node.func.attr
-            for node in ast.walk(statement)
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-        }
-
-    def checks_before_generation(loop: ast.For) -> bool:
-        for statement in loop.body:
-            names = called(statement)
-            if not isinstance(statement, compound) and names & checks:
-                return True
-            if "generate_image" in names:
-                return False
-        return False
-
+    # A stop that arrives during one seed's decode or save must end before the next seed's encoding.
     seed_loops = 0
     missing: list[str] = []
     for path in sorted((REPO_ROOT / "src" / "mflux" / "models").glob("*/cli/*.py")):
@@ -629,7 +703,7 @@ def test_every_wrapped_cli_checks_for_a_stop_at_the_top_of_each_seed():
             if not (isinstance(loop, ast.For) and isinstance(loop.target, ast.Name) and loop.target.id == "seed"):
                 continue
             seed_loops += 1
-            if not checks_before_generation(loop):
+            if not _seed_loop_checks_before_generation(loop):
                 missing.append(f"{path.relative_to(REPO_ROOT)}:{loop.lineno}")
     assert seed_loops > 0
     assert missing == []
