@@ -1,7 +1,9 @@
 import inspect
+from collections import Counter
 from typing import TYPE_CHECKING
 
 import mlx.nn as nn
+from mlx.utils import tree_flatten
 
 from mflux.models.common.resolution.quantization_resolution import QuantizationResolution
 from mflux.models.common.weights.loading.loaded_weights import LoadedWeights
@@ -90,6 +92,47 @@ class WeightApplier:
         return predicate
 
     @staticmethod
+    def _component_store_weights(weights, name, components=None):
+        component_weights = weights.components.get(name) if weights is not None else None
+        if component_weights is not None and components is not None:
+            component = components.get(name)
+            if component is not None and component.weight_subkey is not None:
+                component_weights = component_weights.get(component.weight_subkey, component_weights)
+        return component_weights
+
+    @staticmethod
+    def _has_stored_quantization(component_weights) -> bool:
+        if component_weights is None:
+            return False
+        return any(path.endswith(".scales") for path, _ in tree_flatten(component_weights))
+
+    @staticmethod
+    def _nominal_stored_bits(weights, models, components=None) -> int:
+        # Fallback level for nn.quantize when every stored layer is structured
+        # by _stored_layer_predicate: the most common inferred per-layer bits.
+        votes: Counter[int] = Counter()
+        for name, model in models.items():
+            component_weights = WeightApplier._component_store_weights(weights, name, components)
+            if component_weights is None:
+                continue
+            flat_weights = dict(tree_flatten(component_weights))
+            flat_params = dict(tree_flatten(model.parameters()))
+            for path in flat_weights:
+                if not path.endswith(".scales"):
+                    continue
+                base = path[: -len(".scales")]
+                packed = flat_weights.get(f"{base}.weight")
+                module_weight = flat_params.get(f"{base}.weight")
+                if packed is None or module_weight is None or module_weight.shape[-1] == 0:
+                    continue
+                bits = packed.shape[-1] * 32 / module_weight.shape[-1]
+                if bits in _INFERABLE_BITS:
+                    votes[int(bits)] += 1
+        if not votes:
+            return 4
+        return sorted(votes.items(), key=lambda item: (-item[1], item[0]))[0][0]
+
+    @staticmethod
     def apply_and_quantize_single(
         weights: LoadedWeights,
         model: nn.Module,
@@ -113,11 +156,26 @@ class WeightApplier:
         if warning:
             print(f"⚠️  {warning}")
 
+        # A checkpoint can store per-layer precision with no single global level
+        # (metadata level None while .scales tensors are present). Structure
+        # those layers from their stored shapes instead of updating packed
+        # tensors into unquantized modules.
+        stored = stored_q is not None
+        if bits is None and WeightApplier._has_stored_quantization(
+            WeightApplier._component_store_weights(weights, component.name, {component.name: component})
+        ):
+            bits = WeightApplier._nominal_stored_bits(weights, {component.name: model}, {component.name: component})
+            stored = True
+            print(
+                f"⚠️  Checkpoint stores per-layer quantization without a global level; "
+                f"structuring layers at stored precision (nominal {bits}-bit)."
+            )
+
         quantization_predicate = WeightApplier._predicate_with_bits(quantization_predicate, bits)
 
         if bits is None:
             model.update(component_weights, strict=False)
-        elif stored_q is None:
+        elif not stored:
             model.update(component_weights, strict=False)
             if not component.skip_quantization:
                 nn.quantize(model, class_predicate=quantization_predicate, bits=bits)
@@ -144,9 +202,25 @@ class WeightApplier:
         if warning:
             print(f"⚠️  {warning}")
 
+        # A checkpoint can store per-layer precision with no single global level
+        # (metadata level None while .scales tensors are present). Structure
+        # those layers from their stored shapes instead of updating packed
+        # tensors into unquantized modules.
+        stored = stored_q is not None
+        if bits is None and any(
+            WeightApplier._has_stored_quantization(WeightApplier._component_store_weights(weights, name, components))
+            for name in models
+        ):
+            bits = WeightApplier._nominal_stored_bits(weights, models, components)
+            stored = True
+            print(
+                f"⚠️  Checkpoint stores per-layer quantization without a global level; "
+                f"structuring layers at stored precision (nominal {bits}-bit)."
+            )
+
         if bits is None:
             WeightApplier._set_weights(weights, models, components)
-        elif stored_q is None:
+        elif not stored:
             WeightApplier._set_weights(weights, models, components)
             WeightApplier._quantize(models, bits, components, weight_definition)
         else:
