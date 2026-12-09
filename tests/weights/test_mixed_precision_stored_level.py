@@ -139,3 +139,57 @@ class TestStoredShapesBeatOnLoadExclusions:
         mx.random.seed(0)
         x = mx.random.normal((2, 64))
         assert mx.allclose(model(x), saved(x))
+
+
+class _TinyDenseAll64(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.blocks = [nn.Linear(64, 64), nn.Linear(64, 64)]
+        self.head = nn.Linear(64, 64)
+
+    def __call__(self, x):
+        return self.head(self.blocks[1](self.blocks[0](x)))
+
+
+@pytest.mark.fast
+class TestStoredQuantizationWithRequestedQuantize:
+    def test_stored_precision_wins_over_requested_quantize(self):
+        # Comment 2: when a no-global mixed checkpoint is loaded WITH -q, the
+        # stored per-layer precision must win. Otherwise the guard is skipped
+        # (bits comes from -q), packed tensors are treated as dense and
+        # re-quantized, which corrupts the checkpoint.
+        saved = _saved_mixed_model()  # blocks[0] 2-bit, blocks[1] 4-bit, head/out dense
+        weights = LoadedWeights(
+            components={"transformer": saved.parameters()},
+            meta_data=MetaData(quantization_level=None),
+        )
+        model = TinyBlocks()
+        bits = WeightApplier.apply_and_quantize(weights, {"transformer": model}, 4, _Definition)
+
+        assert isinstance(model.blocks[0], nn.QuantizedLinear)
+        assert model.blocks[0].bits == 2  # stored 2-bit, not the requested 4
+        assert isinstance(model.blocks[1], nn.QuantizedLinear)
+        assert model.blocks[1].bits == 4  # stored 4-bit
+        assert type(model.head) is nn.Linear  # dense component stays dense
+        assert type(model.out) is nn.Linear
+        assert bits is not None
+
+        mx.random.seed(0)
+        x = mx.random.normal((2, 64))
+        assert mx.allclose(model(x), saved(x))
+
+    def test_dense_component_still_quantizes_on_request(self):
+        # A genuinely dense component with no .scales must still take the
+        # update-first -q path (not be misclassified as stored).
+        saved = _TinyDenseAll64()  # all dense, last dims divisible by group size
+        weights = LoadedWeights(
+            components={"transformer": saved.parameters()},
+            meta_data=MetaData(quantization_level=None),
+        )
+        model = _TinyDenseAll64()
+        bits = WeightApplier.apply_and_quantize(weights, {"transformer": model}, 4, _Definition)
+
+        assert isinstance(model.blocks[0], nn.QuantizedLinear)
+        assert model.blocks[0].bits == 4  # requested, not stored
+        assert isinstance(model.blocks[1], nn.QuantizedLinear)
+        assert model.blocks[1].bits == 4

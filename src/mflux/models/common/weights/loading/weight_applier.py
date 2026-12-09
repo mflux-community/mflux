@@ -159,16 +159,18 @@ class WeightApplier:
             print(f"⚠️  {warning}")
 
         # No global level, but .scales present: a mixed-precision save.
-        # Infer a nominal level and let the stored branch below structure it.
+        # Stored precision is authoritative: structure at it even when -q was
+        # supplied, otherwise packed tensors would be treated as dense.
         stored = stored_q is not None
-        if bits is None and WeightApplier._has_stored_quantization(
+        if not stored and WeightApplier._has_stored_quantization(
             WeightApplier._component_store_weights(weights, component.name, {component.name: component})
         ):
             bits = WeightApplier._nominal_stored_bits(weights, {component.name: model}, {component.name: component})
             stored = True
+            note = f" Ignoring -q {quantize_arg}." if quantize_arg is not None and quantize_arg != bits else ""
             print(
                 f"⚠️  Checkpoint stores per-layer quantization without a global level; "
-                f"structuring layers at stored precision (nominal {bits}-bit)."
+                f"structuring layers at stored precision (nominal {bits}-bit).{note}"
             )
 
         quantization_predicate = WeightApplier._predicate_with_bits(quantization_predicate, bits)
@@ -203,17 +205,19 @@ class WeightApplier:
             print(f"⚠️  {warning}")
 
         # No global level, but .scales present: a mixed-precision save.
-        # Infer a nominal level and let the stored branch below structure it.
+        # Stored precision is authoritative: structure at it even when -q was
+        # supplied, otherwise packed tensors would be treated as dense.
         stored = stored_q is not None
-        if bits is None and any(
+        if not stored and any(
             WeightApplier._has_stored_quantization(WeightApplier._component_store_weights(weights, name, components))
             for name in models
         ):
             bits = WeightApplier._nominal_stored_bits(weights, models, components)
             stored = True
+            note = f" Ignoring -q {quantize_arg}." if quantize_arg is not None and quantize_arg != bits else ""
             print(
                 f"⚠️  Checkpoint stores per-layer quantization without a global level; "
-                f"structuring layers at stored precision (nominal {bits}-bit)."
+                f"structuring layers at stored precision (nominal {bits}-bit).{note}"
             )
 
         if bits is None:
