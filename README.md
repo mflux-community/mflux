@@ -293,6 +293,7 @@ install or write one, see [Plugins - User Manual](docs/plugins.md).
 - [MindCraft Studio](https://themindstudio.cc/mindcraft#models) — macOS app built on mflux by [@shaoju](https://github.com/shaoju)
 - [mflux-paint](https://github.com/Amo643/mflux-paint) — native macOS inpaint/edit app (pywebview), 16 models across edit/inpaint/text-to-image, mask painting, multi-seed batch, by [@Amo643](https://github.com/Amo643)
 - [Mflux-ComfyUI](https://github.com/raysers/Mflux-ComfyUI) by [@raysers](https://github.com/raysers)
+- [mlx-het-turbo](https://github.com/LiuTianjie/mlx-het-turbo) — native SwiftUI macOS app, Metal GPU + zero-copy CoreML ANE co-scheduling engine, 4-layer NVMe text streaming, ComfyUI nodes, and MCP server built on mflux checkpoints (`Z-Image-Turbo`, `Qwen-Image-2.1-Turbo`, `FLUX.1-schnell`), by [@LiuTianjie](https://github.com/LiuTianjie)
 - [MFLUX-WEBUI](https://github.com/CharafChnioune/MFLUX-WEBUI) by [@CharafChnioune](https://github.com/CharafChnioune)
 - [mflux-fasthtml](https://github.com/anthonywu/mflux-fasthtml) by [@anthonywu](https://github.com/anthonywu)
 - [mflux-streamlit](https://github.com/elitexp/mflux-streamlit) by [@elitexp](https://github.com/elitexp)
