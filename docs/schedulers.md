@@ -30,6 +30,8 @@ Other models set the scheduler for you: FLUX.2, FIBO, Ideogram 4, SeedVR2, Lens,
 
 Ideogram 4 has `--preset`. It selects the step count and noise schedule. Ideogram 4 does not use the `linear` scheduler.
 
+Ideogram 4.6 has one schedule, made for 12 steps. It ignores `--scheduler` and shows a warning.
+
 ## What the values mean
 
 - `linear`: the standard schedule. Use it unless you have a reason not to.

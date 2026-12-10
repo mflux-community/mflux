@@ -34,7 +34,7 @@ Because README examples can drift, prefer verifying support against the current 
 
 ### Core generation
 
-- Text-to-image across Flux, Flux2, FLUX 3 Image Klein, Iris-3B, SenseNova-U1.5, DreamLite, Qwen, Z-Image Turbo, FIBO.
+- Text-to-image across Flux, Flux2, FLUX 3 Image Klein, Ideogram 4.6, Iris-3B, SenseNova-U1.5, DreamLite, Qwen, Z-Image Turbo, FIBO.
 - Image-to-image where supported (Flux, Qwen, Z-Image Turbo, FIBO).
 
 ### Editing and conditioning
@@ -46,7 +46,7 @@ Because README examples can drift, prefer verifying support against the current 
 - ControlNet (Canny).
 - Depth conditioning.
 - Fill / inpainting.
-- Flux2 Edit, FLUX 3 Image Klein edit (1-10 reference images) and Qwen Edit (multi-image edit).
+- Flux2 Edit, FLUX 3 Image Klein edit (1-10 reference images), Ideogram 4.6 edit and Qwen Edit (multi-image edit).
 - DreamLite edit (one image, instruction-based).
 
 ### Upscaling
@@ -74,7 +74,7 @@ Because README examples can drift, prefer verifying support against the current 
 ### Prompt tooling
 
 - Prompt files.
-- Negative prompts where supported (not supported for Flux2, FLUX 3 Image Klein or SenseNova-U1.5; Iris-3B uses them only on the base model).
+- Negative prompts where supported (not supported for Flux2, FLUX 3 Image Klein, Ideogram 4.6 or SenseNova-U1.5; Iris-3B uses them only on the base model).
 
 ### Training
 
