@@ -100,7 +100,7 @@ mflux-save --model ideogram-4.6-dev --quantize 8 --path ~/models/ideogram-4.6-de
 mflux-generate-ideogram4.6 --model ~/models/ideogram-4.6-dev-q8 --prompt "..."
 ```
 
-Keep `ideogram-4.6` or `ideogram4.6` in the directory name of a saved model, so that mflux identifies it. The VAE is not quantized.
+The two Ideogram 4.6 commands load a saved model from any directory. `mflux-check model` identifies a saved model by its directory name, so keep `ideogram-4.6` or `ideogram4.6` in the name (or pass `--base-model ideogram-4.6-dev`). The VAE is not quantized.
 
 > [!WARNING]
 > mflux downloads about 35 GB for the bf16 checkpoint.
