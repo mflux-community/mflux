@@ -49,6 +49,8 @@ class ZImageAttention(nn.Module):
         # True keeps the RoPE output in float32, as before #761 (the --float32 option).
         self.float32 = False
         self.eps = eps
+        # False routes q and k through the composed ops. The fused kernel has no gradient, so training turns it off.
+        self.use_fused = True
 
     def __call__(
         self,
@@ -67,7 +69,13 @@ class ZImageAttention(nn.Module):
         value = precision.shrink(self.to_v(hidden_states), ZImageAttention.FLOAT16_HEADROOM)
 
         fused = None
-        if self.norm_q is not None and freqs_cis is not None and not self.float32 and ZImageAttention.fused_enabled():
+        if (
+            self.use_fused
+            and self.norm_q is not None
+            and freqs_cis is not None
+            and not self.float32
+            and ZImageAttention.fused_enabled()
+        ):
             # One Metal pass: QK-RMSNorm + interleaved fp32 RoPE + head-major layout.
             fused = fused_qk_norm_rope(
                 query,
@@ -139,6 +147,12 @@ class ZImageAttention(nn.Module):
         # The rotation runs against the float32 tables. Return it in the input dtype, as diffusers
         # does, or every attention call promotes q and k to float32.
         return x_out if keep_float32 else x_out.astype(dtype)
+
+    @staticmethod
+    def set_fused(root: nn.Module, enabled: bool) -> None:
+        for module in root.modules():
+            if isinstance(module, ZImageAttention):
+                module.use_fused = enabled
 
     @staticmethod
     def set_float32(root: nn.Module, enabled: bool) -> None:

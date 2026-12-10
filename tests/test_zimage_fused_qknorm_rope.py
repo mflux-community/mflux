@@ -1,5 +1,6 @@
 import mlx.core as mx
 import pytest
+from mlx import nn
 
 from mflux.models.qwen21.model.qwen21_transformer import qwen21_fused_kernels
 from mflux.models.qwen21.model.qwen21_transformer.qwen21_fused_kernels import (
@@ -108,3 +109,29 @@ class TestZImageFusedQkNormRope:
         monkeypatch.setattr(mx.fast, "metal_kernel", failing_for_eps)
         assert not fused_qk_norm_rope_available(HEAD_DIM, 1e-5, ZImageAttention.DISABLE_FUSED_ENV)
         assert fused_qk_norm_rope_available(HEAD_DIM, 1e-6, ZImageAttention.DISABLE_FUSED_ENV)
+
+    def test_training_has_gradients_through_to_q_and_to_k(self, monkeypatch):
+        # the fused kernel has no vjp: with it on, the gradient raises "Not implemented for CustomKernel"
+        self._require_kernel()
+        monkeypatch.delenv(ZImageAttention.DISABLE_FUSED_ENV, raising=False)
+        length = 64
+        mx.random.seed(0)
+        attn = ZImageAttention(dim=HEADS * HEAD_DIM, n_heads=HEADS)
+        x = mx.random.normal((1, length, HEADS * HEAD_DIM))
+        freqs = self._freqs(length)
+
+        def loss_fn(model):
+            return mx.sum(model(x, attention_mask=None, freqs_cis=freqs))
+
+        ZImageAttention.set_fused(attn, False)
+        _, grads = nn.value_and_grad(attn, loss_fn)(attn)
+        mx.eval(grads)
+        for name in ("to_q", "to_k"):
+            assert mx.any(grads[name]["weight"] != 0).item()
+
+    def test_set_fused_switches_every_attention_module(self):
+        root = nn.Sequential(ZImageAttention(dim=256, n_heads=2), ZImageAttention(dim=256, n_heads=2))
+        ZImageAttention.set_fused(root, False)
+        assert not any(m.use_fused for m in root.modules() if isinstance(m, ZImageAttention))
+        ZImageAttention.set_fused(root, True)
+        assert all(m.use_fused for m in root.modules() if isinstance(m, ZImageAttention))
