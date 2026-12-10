@@ -77,47 +77,50 @@ _fused_qk_norm_rope_unavailable = False  # eps 1e-6 kernel only
 _fused_qk_norm_rope_unavailable_eps: set[float] = set()  # other eps values, so one failure stays separate
 
 
-def _get_kernel(eps: float = 1e-6):
-    global _fused_qk_norm_rope_kernel, _fused_qk_norm_rope_unavailable
-    eps = float(eps)  # an int such as 0 would render as the invalid Metal literal "0f"
-    if not mx.metal.is_available() or mx.default_device() != mx.gpu:
-        return None
-    if eps != 1e-6:
-        if eps in _fused_qk_norm_rope_unavailable_eps:
+class FusedQkNormRopeKernels:
+    # The caches stay module-level: the tests reset them
+    @staticmethod
+    def get(eps: float = 1e-6):
+        global _fused_qk_norm_rope_kernel, _fused_qk_norm_rope_unavailable
+        eps = float(eps)  # an int such as 0 would render as the invalid Metal literal "0f"
+        if not mx.metal.is_available() or mx.default_device() != mx.gpu:
             return None
-        kernel = _fused_qk_norm_rope_kernels.get(eps)
-        if kernel is None:
+        if eps != 1e-6:
+            if eps in _fused_qk_norm_rope_unavailable_eps:
+                return None
+            kernel = _fused_qk_norm_rope_kernels.get(eps)
+            if kernel is None:
+                try:
+                    kernel = mx.fast.metal_kernel(
+                        name=f"fused_qk_norm_rope_eps_{eps!r}".replace(".", "p").replace("-", "m").replace("+", ""),
+                        input_names=["q", "k", "wq", "wk", "cos_t", "sin_t"],
+                        output_names=["out_q", "out_k"],
+                        source=_FUSED_QK_NORM_ROPE_SOURCE.replace("EPS_VALUE", f"{eps!r}f"),
+                        ensure_row_contiguous=False,
+                        compile_options={"math_mode": "safe"},
+                    )
+                except (RuntimeError, ValueError):
+                    _fused_qk_norm_rope_unavailable_eps.add(eps)
+                    return None
+                _fused_qk_norm_rope_kernels[eps] = kernel
+            return kernel
+        if _fused_qk_norm_rope_unavailable:
+            return None
+        if _fused_qk_norm_rope_kernel is None:
             try:
-                kernel = mx.fast.metal_kernel(
-                    name=f"fused_qk_norm_rope_eps_{eps!r}".replace(".", "p").replace("-", "m").replace("+", ""),
+                _fused_qk_norm_rope_kernel = mx.fast.metal_kernel(
+                    name="fused_qk_norm_rope",
                     input_names=["q", "k", "wq", "wk", "cos_t", "sin_t"],
                     output_names=["out_q", "out_k"],
-                    source=_FUSED_QK_NORM_ROPE_SOURCE.replace("EPS_VALUE", f"{eps!r}f"),
+                    source=_FUSED_QK_NORM_ROPE_SOURCE.replace("EPS_VALUE", "1e-6f"),
                     ensure_row_contiguous=False,
                     compile_options={"math_mode": "safe"},
                 )
             except (RuntimeError, ValueError):
-                _fused_qk_norm_rope_unavailable_eps.add(eps)
+                # Cache unsupported construction, not failures while dispatching the kernel.
+                _fused_qk_norm_rope_unavailable = True
                 return None
-            _fused_qk_norm_rope_kernels[eps] = kernel
-        return kernel
-    if _fused_qk_norm_rope_unavailable:
-        return None
-    if _fused_qk_norm_rope_kernel is None:
-        try:
-            _fused_qk_norm_rope_kernel = mx.fast.metal_kernel(
-                name="fused_qk_norm_rope",
-                input_names=["q", "k", "wq", "wk", "cos_t", "sin_t"],
-                output_names=["out_q", "out_k"],
-                source=_FUSED_QK_NORM_ROPE_SOURCE.replace("EPS_VALUE", "1e-6f"),
-                ensure_row_contiguous=False,
-                compile_options={"math_mode": "safe"},
-            )
-        except (RuntimeError, ValueError):
-            # Cache unsupported construction, not failures while dispatching the kernel.
-            _fused_qk_norm_rope_unavailable = True
-            return None
-    return _fused_qk_norm_rope_kernel
+        return _fused_qk_norm_rope_kernel
 
 
 def fused_qk_norm_rope_available(
@@ -128,7 +131,7 @@ def fused_qk_norm_rope_available(
         return False
     if head_dim <= 0 or head_dim % 64 != 0 or head_dim > 512:
         return False
-    return _get_kernel(eps) is not None
+    return FusedQkNormRopeKernels.get(eps) is not None
 
 
 def fused_qk_norm_rope(
@@ -168,7 +171,7 @@ def fused_qk_norm_rope(
     # fast.rms_norm promotes input and weight before normalization (mlx/fast.cpp).
     dtype_q = mx.result_type(q_flat, weight_q)
     dtype_k = mx.result_type(k_flat, weight_k)
-    kernel = _get_kernel(eps)
+    kernel = FusedQkNormRopeKernels.get(eps)
     out_q, out_k = kernel(
         inputs=[q_flat, k_flat, weight_q, weight_k, rope_cos, rope_sin],
         template=[("TQ", dtype_q), ("TK", dtype_k), ("B", B), ("L", L), ("H", H), ("D", D)],
