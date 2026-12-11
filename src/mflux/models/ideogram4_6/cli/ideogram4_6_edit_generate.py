@@ -1,3 +1,4 @@
+import json
 from argparse import Namespace
 from pathlib import Path
 
@@ -7,11 +8,12 @@ from mflux.cli.parser.parsers import CommandLineParser
 from mflux.models.common.config.model_config import ModelConfig
 from mflux.models.common.resolution.config_resolution import ConfigResolution
 from mflux.models.common.vae.vae_decode_options import VAEDecodeOptions
-from mflux.models.ideogram4_6.latent_creator import Ideogram46LatentCreator
+from mflux.models.ideogram4_6.latent_creator import Ideogram46LatentCreator, Ideogram46ReferenceImages
 from mflux.models.ideogram4_6.variants.edit.ideogram4_6_edit import Ideogram46Edit
 from mflux.utils.dimension_resolver import DimensionResolver
 from mflux.utils.exceptions import PromptFileReadError, StopImageGenerationException
 from mflux.utils.generated_image import GeneratedImage
+from mflux.utils.image_util import ImageUtil
 from mflux.utils.prompt_util import PromptUtil
 from mflux.utils.scale_factor import ScaleFactor
 
@@ -63,9 +65,20 @@ class Ideogram46EditCommand:
             raise ValueError("--negative-prompt is not supported for Ideogram 4.6. Describe what you want instead.")
         if not args.image_paths:
             raise ValueError("--image-paths takes at least one image")
-        if Ideogram46EditCommand._is_auto(args.width) != Ideogram46EditCommand._is_auto(args.height):
+        if CommandLineParser._option_was_provided("--width") != CommandLineParser._option_was_provided("--height"):
             raise ValueError("pass both --width and --height, or neither")
-        return ConfigResolution.resolve_restricted(args.model, DEFAULT_MODEL, model_path=args.model_path)
+        config = ConfigResolution.resolve_restricted(
+            args.model, DEFAULT_MODEL, model_path=args.model_path, base_model=args.base_model
+        )
+        # Sizes and the reference token budget, before any weights load.
+        image_paths = [Path(path) for path in args.image_paths]
+        for path in image_paths:
+            if not path.is_file():
+                raise ValueError(f"reference image not found: {path}")
+        width, height = Ideogram46EditCommand._explicit_size(args, image_paths[0])
+        sizes = [ImageUtil.load_image(path).size for path in image_paths]
+        Ideogram46ReferenceImages.generation_size(sizes, width=width, height=height)
+        return config
 
     @staticmethod
     def load(args: Namespace) -> Ideogram46Edit:
@@ -78,7 +91,7 @@ class Ideogram46EditCommand:
     @staticmethod
     def generate(model: Ideogram46Edit, args: Namespace, seed: int, prompt: str) -> GeneratedImage:
         image_paths = [Path(path) for path in args.image_paths]
-        width, height = Ideogram46EditCommand._explicit_size(args.width, args.height, image_paths[0])
+        width, height = Ideogram46EditCommand._explicit_size(args, image_paths[0])
         return model.generate_image(
             seed=seed,
             prompt=prompt,
@@ -86,21 +99,31 @@ class Ideogram46EditCommand:
             num_inference_steps=args.steps,
             width=width,
             height=height,
-            snapback=not args.no_snapback,
+            snapback=Ideogram46EditCommand._snapback(args),
         )
 
     @staticmethod
-    def _is_auto(value: int | ScaleFactor) -> bool:
-        return isinstance(value, ScaleFactor) and value.value == 1
+    def _sidecar(args: Namespace) -> dict:
+        path = getattr(args, "config_from_metadata", None)
+        return json.loads(Path(path).read_text()) if path else {}
 
     @staticmethod
-    def _explicit_size(
-        width: int | ScaleFactor, height: int | ScaleFactor, image_path: Path
-    ) -> tuple[int | None, int | None]:
-        # "auto" (1x) means: come back at the size of the first reference. Any other scale applies to that size.
-        if Ideogram46EditCommand._is_auto(width) and Ideogram46EditCommand._is_auto(height):
+    def _snapback(args: Namespace) -> bool:
+        # --no-snapback wins; otherwise a sidecar repeats its own choice, and the default is on.
+        if args.no_snapback:
+            return False
+        return bool(Ideogram46EditCommand._sidecar(args).get("snapback", True))
+
+    @staticmethod
+    def _explicit_size(args: Namespace, image_path: Path) -> tuple[int | None, int | None]:
+        # (None, None) means: come back at the size of the first reference. That is the default, "auto" or "1x" for
+        # both, and a sidecar of an edit that was sized that way (it records the final size, which may be on no grid).
+        typed = CommandLineParser._option_was_provided("--width", "--height")
+        if not typed and Ideogram46EditCommand._sidecar(args).get("auto_size"):
             return None, None
-        return DimensionResolver.resolve(width=width, height=height, reference_image_path=image_path)
+        if all(isinstance(value, ScaleFactor) and value.value == 1 for value in (args.width, args.height)):
+            return None, None
+        return DimensionResolver.resolve(width=args.width, height=args.height, reference_image_path=image_path)
 
 
 @GracefulShutdown.cli_entrypoint

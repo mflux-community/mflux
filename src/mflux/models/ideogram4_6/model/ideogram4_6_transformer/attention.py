@@ -22,7 +22,7 @@ class Ideogram46Attention(nn.Module):
         self.norm_q = Ideogram4RMSNorm(self.head_dim, eps=eps)
         self.norm_k = Ideogram4RMSNorm(self.head_dim, eps=eps)
 
-    def __call__(self, x: mx.array, mask: mx.array, cos: mx.array, sin: mx.array) -> mx.array:
+    def __call__(self, x: mx.array, mask: mx.array | None, cos: mx.array, sin: mx.array) -> mx.array:
         b, n, d = x.shape
         q = self.norm_q(self.to_q(x).reshape(b, n, self.num_heads, self.head_dim)).transpose(0, 2, 1, 3)
         k = self.norm_k(self.to_k(x).reshape(b, n, self.num_heads, self.head_dim)).transpose(0, 2, 1, 3)

@@ -62,9 +62,12 @@ mflux-generate-ideogram4.6-edit \
   --seed 7
 ```
 
-- **Size.** Without `--width` and `--height` the result has the size of the first reference. To choose another size, pass both; each also takes a scale factor of the first reference (`--width 2x --height 2x`).
+- **Size.** Without `--width` and `--height` the result has the size of the first reference. To choose another size, pass both; each also takes a scale factor of the first reference (`--width 2x --height 2x`). The size limits above apply, so a reference smaller than 256 pixels on a side needs an explicit size.
 - **References.** Each reference is resized to multiples of 32 (at most 4096 × 4096 pixels). One token is 32 × 32 pixels, and all references together may use at most 20480 tokens, which is about 20 images of 1024 × 1024.
 - **Snapback.** When the result has the size of the first reference, mflux copies back the pixels of the reference that the edit did not change, so untouched areas stay exactly as they were. `--no-snapback` returns the model output as it is. Snapback does not run when the output size differs from the reference.
+- **Metadata.** The sidecar records whether the edit followed the reference size and whether snapback was asked for, and `--config-from-metadata` repeats both.
+
+The command checks the sizes and the reference token budget before it loads any weights.
 
 <details>
 <summary>Python API</summary>

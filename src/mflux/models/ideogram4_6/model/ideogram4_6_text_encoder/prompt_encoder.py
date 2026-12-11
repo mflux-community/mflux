@@ -60,7 +60,6 @@ class Ideogram46PromptEncoder:
             "token_ids": mx.array(tokens[None], dtype=mx.int32),
             "text_position_ids": mx.array(text_pos[None, :, 0], dtype=mx.int32),
             "position_ids": mx.array(position_ids, dtype=mx.int32),
-            "segment_ids": mx.ones((1, total), dtype=mx.int32),
             "indicator": mx.array(indicator, dtype=mx.int32),
             "ref_latents": padded_ref_latents,
             "num_text_tokens": num_text,

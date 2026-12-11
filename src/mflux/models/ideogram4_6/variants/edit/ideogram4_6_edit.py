@@ -3,7 +3,7 @@ from pathlib import Path
 import PIL.Image
 
 from mflux.models.ideogram4_6.latent_creator import Ideogram46ReferenceImages
-from mflux.models.ideogram4_6.variants.edit.snapback import diff_snapback
+from mflux.models.ideogram4_6.variants.edit.snapback import Snapback
 from mflux.models.ideogram4_6.variants.ideogram4_6_core import _Ideogram46Core
 from mflux.utils.generated_image import GeneratedImage
 from mflux.utils.image_util import ImageUtil
@@ -27,10 +27,11 @@ class Ideogram46Edit(_Ideogram46Core):
         if (width is None) != (height is None):
             raise ValueError("pass both width and height, or neither")
         images = [ImageUtil.load_image(path).convert("RGB") for path in image_paths]
-        output_size = None
-        if width is None:
-            output_size = images[0].size
-            width, height = Ideogram46ReferenceImages.snap_size(output_size)
+        auto_size = width is None and height is None
+        width, height = Ideogram46ReferenceImages.generation_size(
+            [image.size for image in images], width=width, height=height
+        )
+        output_size = images[0].size if auto_size else None
         generated = self._generate(
             seed=seed,
             prompt=prompt,
@@ -44,7 +45,12 @@ class Ideogram46Edit(_Ideogram46Core):
         if output_size is not None and output_size != image.size:
             image = image.resize(output_size, PIL.Image.Resampling.BICUBIC)
         if snapback and image.size == images[0].size:
-            image = diff_snapback(image, images[0])
+            image = Snapback.apply(image, images[0])
         generated.image = image
         generated.width, generated.height = image.size
+        generated.generation_parameters = {
+            **generated.generation_parameters,
+            "auto_size": auto_size,
+            "snapback": snapback,
+        }
         return generated

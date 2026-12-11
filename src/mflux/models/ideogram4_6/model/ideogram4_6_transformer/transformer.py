@@ -40,7 +40,6 @@ class Ideogram46Transformer(nn.Module):
         ref_latents: mx.array,
         t: mx.array,
         position_ids: mx.array,
-        segment_ids: mx.array,
         indicator: mx.array,
         llm_features: mx.array | None = None,
         llm_embedding: mx.array | None = None,
@@ -64,8 +63,7 @@ class Ideogram46Transformer(nn.Module):
 
         cos, sin = self.rotary_emb(position_ids)
         cos, sin = cos.astype(h.dtype), sin.astype(h.dtype)
-        same = segment_ids[:, :, None] == segment_ids[:, None, :]
-        mask = mx.where(same[:, None], 0.0, -float("inf")).astype(h.dtype)
+        # One sequence per image: every token attends to every token, so there is no attention mask.
         for layer in self.layers:
-            h = layer(h, mask, cos, sin, adaln_input)
+            h = layer(h, None, cos, sin, adaln_input)
         return self.final_layer(h, c=adaln_input).astype(mx.float32)

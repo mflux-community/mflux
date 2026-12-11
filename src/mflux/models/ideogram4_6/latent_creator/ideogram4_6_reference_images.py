@@ -19,19 +19,62 @@ class Ideogram46ReferenceImages:
         # (width, height) scaled down to at most 4096 x 4096 pixels in total, each side a multiple of 32.
         step = Ideogram46ReferenceImages.SIDE_STEP
         width, height = size
-        scale = min(1.0, (Ideogram46ReferenceImages.MAX_REFERENCE_PIXELS / float(width * height)) ** 0.5)
-        return max(step, int(width * scale) // step * step), max(step, int(height * scale) // step * step)
+        limit = Ideogram46ReferenceImages.MAX_REFERENCE_PIXELS
+        scale = min(1.0, (limit / float(width * height)) ** 0.5)
+        width, height = max(step, int(width * scale) // step * step), max(step, int(height * scale) // step * step)
+        # A side raised to the 32-pixel minimum can put a very thin image over the limit again: shorten the long side.
+        if width * height > limit:
+            if width >= height:
+                width = max(step, limit // height // step * step)
+            else:
+                height = max(step, limit // width // step * step)
+        return width, height
+
+    @staticmethod
+    def auto_output_size(size: tuple[int, int]) -> tuple[int, int]:
+        # The size an edit is generated at when it follows the first reference: the 32-pixel grid of the reference
+        # tokens. When that breaks an output limit (272 x 1632 becomes 256 x 1632, over 6:1), the 16-pixel output grid.
+        snapped = Ideogram46ReferenceImages.snap_size(size)
+        step = Ideogram46LatentCreator.DIMENSION_STEP
+        scale = min(1.0, (Ideogram46LatentCreator.MAX_PIXELS / float(size[0] * size[1])) ** 0.5)
+        fine = (int(size[0] * scale) // step * step, int(size[1] * scale) // step * step)
+        for width, height in (snapped, fine):
+            try:
+                Ideogram46LatentCreator.validate_dimensions(width=width, height=height)
+            except ValueError:
+                continue
+            return width, height
+        return snapped
+
+    @staticmethod
+    def check_token_budget(sizes: list[tuple[int, int]]) -> list[tuple[int, int]]:
+        step = Ideogram46ReferenceImages.SIDE_STEP
+        snapped = [Ideogram46ReferenceImages.snap_size(size) for size in sizes]
+        tokens = sum((width // step) * (height // step) for width, height in snapped)
+        if tokens > Ideogram46ReferenceImages.MAX_REFERENCE_TOKENS:
+            raise ValueError(
+                f"The reference images need {tokens} tokens at sizes {snapped}; "
+                f"the limit is {Ideogram46ReferenceImages.MAX_REFERENCE_TOKENS}. Use fewer or smaller images."
+            )
+        return snapped
+
+    @staticmethod
+    def generation_size(
+        reference_sizes: list[tuple[int, int]], width: int | None, height: int | None
+    ) -> tuple[int, int]:
+        # The size the model runs at, checked together with the reference token budget. Needs no weights, so the
+        # command calls it before it loads any.
+        if (width is None) != (height is None):
+            raise ValueError("pass both width and height, or neither")
+        Ideogram46ReferenceImages.check_token_budget(reference_sizes)
+        if width is None or height is None:
+            width, height = Ideogram46ReferenceImages.auto_output_size(reference_sizes[0])
+        Ideogram46LatentCreator.validate_dimensions(width=width, height=height)
+        return width, height
 
     @staticmethod
     def prepare(images: list[PIL.Image.Image]) -> list[PIL.Image.Image]:
-        step = Ideogram46ReferenceImages.SIDE_STEP
-        sizes = [Ideogram46ReferenceImages.snap_size(image.size) for image in images]
-        tokens = sum((width // step) * (height // step) for width, height in sizes)
-        if tokens > Ideogram46ReferenceImages.MAX_REFERENCE_TOKENS:
-            raise ValueError(
-                f"The reference images need {tokens} tokens at sizes {sizes}; "
-                f"the limit is {Ideogram46ReferenceImages.MAX_REFERENCE_TOKENS}. Use fewer or smaller images."
-            )
+        sizes = Ideogram46ReferenceImages.check_token_budget([image.size for image in images])
         return [
             image if size == image.size else image.resize(size, PIL.Image.Resampling.BICUBIC)
             for image, size in zip(images, sizes)

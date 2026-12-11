@@ -1,6 +1,7 @@
 import sys
 import warnings
 
+import PIL.Image
 import pytest
 
 from mflux.cli.parser.parsers import CommandLineParser
@@ -186,7 +187,12 @@ def test_flux3_warns_about_guidance_only_for_the_distilled_checkpoint(monkeypatc
     ],
     ids=["ideogram4.6", "ideogram4.6-edit"],
 )
-def test_ideogram_4_6_warns_about_guidance_and_scheduler_and_not_about_steps(monkeypatch, module, symbol, extra):
+def test_ideogram_4_6_warns_about_guidance_and_scheduler_and_not_about_steps(
+    monkeypatch, tmp_path, module, symbol, extra
+):
+    # The edit command checks its reference image before it loads the model.
+    PIL.Image.new("RGB", (512, 512)).save(tmp_path / "a.png")
+    monkeypatch.chdir(tmp_path)
     argv = ["--prompt", "x", *extra, "--guidance", "3.5", "--scheduler", "linear", "--steps", "8"]
     messages = _run_main(monkeypatch, module, symbol, argv)
     assert any("--guidance is ignored" in m for m in messages)
@@ -209,7 +215,9 @@ def test_ideogram_4_6_exits_on_a_negative_prompt(monkeypatch, capsys, module, ex
 
 
 @pytest.mark.fast
-def test_ideogram_4_6_says_that_vae_tiling_changes_nothing_or_only_the_encode(monkeypatch):
+def test_ideogram_4_6_says_that_vae_tiling_changes_nothing_or_only_the_encode(monkeypatch, tmp_path):
+    PIL.Image.new("RGB", (512, 512)).save(tmp_path / "a.png")
+    monkeypatch.chdir(tmp_path)
     generate = _run_main(monkeypatch, ideogram4_6_generate, "Ideogram46", ["--prompt", "x", "--vae-tiling"])
     edit = _run_main(
         monkeypatch,

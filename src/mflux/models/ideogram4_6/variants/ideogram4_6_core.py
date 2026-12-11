@@ -166,7 +166,6 @@ class _Ideogram46Core(nn.Module):
                 ref_latents=inputs["ref_latents"],
                 t=t,
                 position_ids=inputs["position_ids"],
-                segment_ids=inputs["segment_ids"],
                 indicator=inputs["indicator"],
             )
             return out[:, cond_len:]

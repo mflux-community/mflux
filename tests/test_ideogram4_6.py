@@ -1,7 +1,8 @@
 import gc
+import json
+import pathlib
 import sys
 import weakref
-from pathlib import Path
 from unittest.mock import patch
 
 import mlx.core as mx
@@ -29,7 +30,7 @@ from mflux.models.ideogram4_6.model.ideogram4_6_transformer import (
 )
 from mflux.models.ideogram4_6.weights import Ideogram46WeightDefinition
 
-CHECKPOINT_KEYS = Path(__file__).parent / "resources" / "checkpoint_keys"
+CHECKPOINT_KEYS = pathlib.Path(__file__).parent / "resources" / "checkpoint_keys"
 
 # in_channels and ref_in_channels keep their real sizes: the latent statistics are 128 values per token.
 TINY_CONFIG = Ideogram46Config(
@@ -89,24 +90,31 @@ class _DropTransformerAfterLoop:
         self.alive_after_loop = self.transformer_ref() is not None
 
 
-def _tiny_model(model_class):
-    model = model_class.__new__(model_class)
-    nn.Module.__init__(model)
-    model.model_config = ModelConfig.ideogram4_6_dev()
-    model.callbacks = CallbackRegistry()
-    model.prompt_cache = {}
-    model.tiling_config = None
-    model.bits = None
-    model.tokenizers = {"ideogram4_6": _FakeTokenizer()}
-    model.transformer = Ideogram46Transformer(TINY_CONFIG)
-    model.text_encoder = _FakeTextEncoder()
-    model.vae = _FakeVAE()
-    return model
+class _Support:
+    @staticmethod
+    def tiny_model(model_class):
+        model = model_class.__new__(model_class)
+        nn.Module.__init__(model)
+        model.model_config = ModelConfig.ideogram4_6_dev()
+        model.callbacks = CallbackRegistry()
+        model.prompt_cache = {}
+        model.tiling_config = None
+        model.bits = None
+        model.tokenizers = {"ideogram4_6": _FakeTokenizer()}
+        model.transformer = Ideogram46Transformer(TINY_CONFIG)
+        model.text_encoder = _FakeTextEncoder()
+        model.vae = _FakeVAE()
+        return model
 
+    @staticmethod
+    def parse(monkeypatch, module, argv):
+        monkeypatch.setattr(sys, "argv", ["prog", "--prompt", "x", *argv])
+        return module.build_parser().parse_args()
 
-def _parse(monkeypatch, module, argv):
-    monkeypatch.setattr(sys, "argv", ["prog", "--prompt", "x", *argv])
-    return module.build_parser().parse_args()
+    @staticmethod
+    def reference(tmp_path, size=(512, 512), name="a.png") -> str:
+        PIL.Image.new("RGB", size).save(tmp_path / name)
+        return str(tmp_path / name)
 
 
 # --- registry ------------------------------------------------------------------------
@@ -223,6 +231,23 @@ def test_reference_sizes_snap_to_multiples_of_32_within_the_pixel_limit(size, ex
 
 
 @pytest.mark.fast
+def test_a_very_thin_reference_stays_within_the_pixel_limit():
+    # 589824 x 1 would become 589824 x 32 once the short side is raised to one token.
+    width, height = Ideogram46ReferenceImages.snap_size((589824, 1))
+    assert height == 32 and width % 32 == 0 and width * height <= Ideogram46ReferenceImages.MAX_REFERENCE_PIXELS
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    ("size", "expected"),
+    [((1000, 750), (992, 736)), ((1024, 1024), (1024, 1024)), ((272, 1632), (272, 1632)), ((8192, 8192), (4096, 4096))],
+)
+def test_an_auto_sized_edit_runs_on_the_reference_grid_unless_that_breaks_an_output_limit(size, expected):
+    # 272 x 1632 on the 32-pixel grid is 256 x 1632, over the 6:1 aspect limit; the 16-pixel grid keeps it valid.
+    assert Ideogram46ReferenceImages.auto_output_size(size) == expected
+
+
+@pytest.mark.fast
 def test_reference_images_over_the_token_budget_are_rejected():
     # 4096 x 4096 is 128 x 128 = 16384 tokens; two of them pass the 20480 limit.
     images = [PIL.Image.new("RGB", (4096, 4096)), PIL.Image.new("RGB", (4096, 4096))]
@@ -288,9 +313,9 @@ def test_the_schedule_runs_from_noise_to_image_and_shifts_with_resolution():
 @pytest.mark.fast
 def test_text_to_image_opens_the_assistant_turn_and_edit_does_not():
     with patch("mflux.models.ideogram4_6.variants.ideogram4_6_core.AppleSiliconUtil.is_m1_or_m2", return_value=True):
-        txt2img = _tiny_model(Ideogram46)
+        txt2img = _Support.tiny_model(Ideogram46)
         txt2img.generate_image(seed=1, prompt="a cup", num_inference_steps=1, height=256, width=256)
-        edit = _tiny_model(Ideogram46Edit)
+        edit = _Support.tiny_model(Ideogram46Edit)
         edit._generate(
             seed=1,
             prompt="a cup",
@@ -306,7 +331,7 @@ def test_text_to_image_opens_the_assistant_turn_and_edit_does_not():
 
 @pytest.mark.fast
 def test_generate_image_returns_the_requested_size_and_encodes_a_prompt_once():
-    model = _tiny_model(Ideogram46)
+    model = _Support.tiny_model(Ideogram46)
     with patch("mflux.models.ideogram4_6.variants.ideogram4_6_core.AppleSiliconUtil.is_m1_or_m2", return_value=True):
         first = model.generate_image(seed=1, prompt="a cup", num_inference_steps=2, height=256, width=320)
         model.generate_image(seed=2, prompt="a cup", num_inference_steps=2, height=256, width=320)
@@ -318,7 +343,7 @@ def test_generate_image_returns_the_requested_size_and_encodes_a_prompt_once():
 
 @pytest.mark.fast
 def test_a_released_text_encoder_still_serves_the_cached_prompt_and_names_the_cause_otherwise():
-    model = _tiny_model(Ideogram46)
+    model = _Support.tiny_model(Ideogram46)
     with patch("mflux.models.ideogram4_6.variants.ideogram4_6_core.AppleSiliconUtil.is_m1_or_m2", return_value=True):
         model.generate_image(seed=1, prompt="a cup", num_inference_steps=1, height=256, width=256)
         model.text_encoder = None
@@ -330,7 +355,7 @@ def test_a_released_text_encoder_still_serves_the_cached_prompt_and_names_the_ca
 @pytest.mark.fast
 def test_generate_image_releases_the_transformer_before_the_after_loop_callbacks():
     # MemorySaver frees the transformer in call_after_loop; the predict closure must not keep it alive.
-    model = _tiny_model(Ideogram46)
+    model = _Support.tiny_model(Ideogram46)
     callback = _DropTransformerAfterLoop(model)
     model.callbacks.register(callback)
 
@@ -345,7 +370,7 @@ def test_an_edit_comes_back_at_the_size_of_the_first_reference(tmp_path):
     # 300 x 270 is not a multiple of 32: the model runs at 288 x 256 and the result is resized back.
     PIL.Image.new("RGB", (300, 270), (10, 20, 30)).save(tmp_path / "a.png")
     PIL.Image.new("RGB", (64, 64)).save(tmp_path / "b.png")
-    model = _tiny_model(Ideogram46Edit)
+    model = _Support.tiny_model(Ideogram46Edit)
 
     with patch("mflux.models.ideogram4_6.variants.ideogram4_6_core.AppleSiliconUtil.is_m1_or_m2", return_value=True):
         generated = model.generate_image(
@@ -354,6 +379,7 @@ def test_an_edit_comes_back_at_the_size_of_the_first_reference(tmp_path):
 
     assert generated.image.size == (300, 270)
     assert (generated.width, generated.height) == (300, 270)
+    assert generated.generation_parameters["auto_size"] is True and generated.generation_parameters["snapback"] is True
     assert model.vae.encoded == [(1, 3, 256, 288), (1, 3, 64, 64)]
 
 
@@ -364,7 +390,7 @@ def test_snapback_restores_unchanged_pixels_only_at_the_reference_size(tmp_path)
     reference = PIL.Image.new("RGB", (256, 256), (128, 128, 128))
     reference.putpixel((0, 0), (131, 128, 128))
     reference.save(tmp_path / "a.png")
-    model = _tiny_model(Ideogram46Edit)
+    model = _Support.tiny_model(Ideogram46Edit)
 
     with patch("mflux.models.ideogram4_6.variants.ideogram4_6_core.AppleSiliconUtil.is_m1_or_m2", return_value=True):
         snapped = model.generate_image(seed=1, prompt="x", image_paths=[tmp_path / "a.png"], num_inference_steps=1)
@@ -382,7 +408,7 @@ def test_snapback_restores_unchanged_pixels_only_at_the_reference_size(tmp_path)
 
 @pytest.mark.fast
 def test_an_edit_needs_a_reference_and_both_or_neither_dimension():
-    model = _tiny_model(Ideogram46Edit)
+    model = _Support.tiny_model(Ideogram46Edit)
     with pytest.raises(ValueError, match="at least one reference image"):
         model.generate_image(seed=1, prompt="x", image_paths=[])
     with pytest.raises(ValueError, match="both width and height"):
@@ -393,47 +419,106 @@ def test_an_edit_needs_a_reference_and_both_or_neither_dimension():
 
 
 @pytest.mark.fast
-@pytest.mark.parametrize(
-    ("module", "command", "extra"),
-    [
-        (ideogram4_6_generate, ideogram4_6_generate.Ideogram46Command, []),
-        (ideogram4_6_edit_generate, ideogram4_6_edit_generate.Ideogram46EditCommand, ["--image-paths", "a.png"]),
-    ],
-    ids=["generate", "edit"],
-)
-def test_the_commands_reject_a_negative_prompt_and_a_foreign_model(monkeypatch, module, command, extra):
-    assert command.validate(_parse(monkeypatch, module, extra)) is ModelConfig.ideogram4_6_dev()
+@pytest.mark.parametrize("edit", [False, True], ids=["generate", "edit"])
+def test_the_commands_reject_a_negative_prompt_a_foreign_model_and_a_foreign_base(monkeypatch, tmp_path, edit):
+    module = ideogram4_6_edit_generate if edit else ideogram4_6_generate
+    command = module.Ideogram46EditCommand if edit else module.Ideogram46Command
+    extra = ["--image-paths", _Support.reference(tmp_path)] if edit else []
+
+    assert command.validate(_Support.parse(monkeypatch, module, extra)) is ModelConfig.ideogram4_6_dev()
     with pytest.raises(ValueError, match="--negative-prompt is not supported"):
-        command.validate(_parse(monkeypatch, module, [*extra, "--negative-prompt", "blurry"]))
+        command.validate(_Support.parse(monkeypatch, module, [*extra, "--negative-prompt", "blurry"]))
     with pytest.raises(ValueError, match="only accepts the aliases"):
-        command.validate(_parse(monkeypatch, module, [*extra, "--model", "ideogram4"]))
+        command.validate(_Support.parse(monkeypatch, module, [*extra, "--model", "ideogram4"]))
+    saved = [*extra, "--model", "/models/my-checkpoint", "--base-model"]
+    assert command.validate(_Support.parse(monkeypatch, module, [*saved, "ideogram-4.6-dev"])) is ModelConfig.ideogram4_6_dev()  # fmt: skip
+    with pytest.raises(ValueError):
+        command.validate(_Support.parse(monkeypatch, module, [*saved, "dev"]))
 
 
 @pytest.mark.fast
 def test_the_generate_command_checks_the_size_before_any_weights_load(monkeypatch):
+    args = _Support.parse(monkeypatch, ideogram4_6_generate, ["--width", "1000"])
     with pytest.raises(ValueError, match="multiple of 16"):
-        ideogram4_6_generate.Ideogram46Command.validate(_parse(monkeypatch, ideogram4_6_generate, ["--width", "1000"]))
+        ideogram4_6_generate.Ideogram46Command.validate(args)
 
 
 @pytest.mark.fast
-def test_the_edit_command_follows_the_reference_unless_both_dimensions_are_given(monkeypatch, tmp_path):
-    PIL.Image.new("RGB", (640, 480)).save(tmp_path / "a.png")
+def test_the_edit_command_checks_sizes_and_references_before_any_weights_load(monkeypatch, tmp_path):
     command = ideogram4_6_edit_generate.Ideogram46EditCommand
-    base = ["--image-paths", str(tmp_path / "a.png")]
+    reference = _Support.reference(tmp_path)
+    huge = _Support.reference(tmp_path, size=(4096, 4096), name="huge.png")
 
-    auto = _parse(monkeypatch, ideogram4_6_edit_generate, base)
-    assert command._explicit_size(auto.width, auto.height, tmp_path / "a.png") == (None, None)
-    explicit = _parse(monkeypatch, ideogram4_6_edit_generate, [*base, "--width", "512", "--height", "768"])
-    assert command._explicit_size(explicit.width, explicit.height, tmp_path / "a.png") == (512, 768)
-    scaled = _parse(monkeypatch, ideogram4_6_edit_generate, [*base, "--width", "2x", "--height", "2x"])
-    assert command._explicit_size(scaled.width, scaled.height, tmp_path / "a.png") == (1280, 960)
+    def validate(*argv):
+        return command.validate(_Support.parse(monkeypatch, ideogram4_6_edit_generate, list(argv)))
+
+    with pytest.raises(ValueError, match="width must be in"):
+        validate("--image-paths", reference, "--width", "240", "--height", "512")
+    with pytest.raises(ValueError, match="32768 tokens"):
+        validate("--image-paths", huge, huge)
+    with pytest.raises(ValueError, match="reference image not found"):
+        validate("--image-paths", str(tmp_path / "missing.png"))
     with pytest.raises(ValueError, match="both --width and --height"):
-        command.validate(_parse(monkeypatch, ideogram4_6_edit_generate, [*base, "--width", "512"]))
+        validate("--image-paths", reference, "--width", "512")
+    # A reference too small to be an output size needs an explicit size.
+    small = _Support.reference(tmp_path, size=(64, 64), name="small.png")
+    with pytest.raises(ValueError, match="width must be in"):
+        validate("--image-paths", small)
+    validate("--image-paths", small, "--width", "256", "--height", "256")
+
+
+@pytest.mark.fast
+def test_the_edit_command_follows_the_reference_unless_a_size_is_given(monkeypatch, tmp_path):
+    command = ideogram4_6_edit_generate.Ideogram46EditCommand
+    reference = pathlib.Path(_Support.reference(tmp_path, size=(640, 480)))
+
+    def size(*argv):
+        args = _Support.parse(monkeypatch, ideogram4_6_edit_generate, ["--image-paths", str(reference), *argv])
+        return command._explicit_size(args, reference)
+
+    assert size() == (None, None)
+    assert size("--width", "auto", "--height", "auto") == (None, None)
+    assert size("--width", "512", "--height", "768") == (512, 768)
+    assert size("--width", "2x", "--height", "2x") == (1280, 960)
+    # 1x next to another factor is a size, not "auto".
+    assert size("--width", "1x", "--height", "2x") == (640, 960)
+
+
+@pytest.mark.fast
+def test_a_sidecar_replays_the_auto_size_and_the_snapback_choice(monkeypatch, tmp_path):
+    # An auto-sized edit of a 1000 x 750 reference records 1000 x 750, which is on no grid: the replay must size
+    # itself from the reference again, and must not turn snapback back on.
+    command = ideogram4_6_edit_generate.Ideogram46EditCommand
+    reference = pathlib.Path(_Support.reference(tmp_path, size=(1000, 750)))
+    sidecar = tmp_path / "edit.json"
+    recorded = {"prompt": "x", "seed": 1, "steps": 12, "width": 1000, "height": 750, "image_paths": [str(reference)]}
+    calls = []
+
+    class _Recorder:
+        def generate_image(self, **kwargs):
+            calls.append(kwargs)
+
+    def replay(parameters, *argv):
+        sidecar.write_text(json.dumps({**recorded, **parameters}))
+        base = ["--image-paths", str(reference), "--config-from-metadata", str(sidecar), *argv]
+        monkeypatch.setattr(sys, "argv", ["prog", *base])
+        args = ideogram4_6_edit_generate.build_parser().parse_args()
+        command.validate(args)
+        command.generate(_Recorder(), args, 1, "x")
+        return calls[-1]
+
+    replayed = replay({"auto_size": True, "snapback": False})
+    assert (replayed["width"], replayed["height"], replayed["snapback"]) == (None, None, False)
+    typed = replay({"auto_size": True, "snapback": False}, "--width", "512", "--height", "512")
+    assert (typed["width"], typed["height"]) == (512, 512)
+    assert replay({"auto_size": True})["snapback"] is True
+    # A sidecar without the fields keeps its recorded size, and that size is checked.
+    with pytest.raises(ValueError, match="multiple of 16"):
+        replay({})
 
 
 @pytest.mark.fast
 def test_the_edit_command_passes_no_snapback_to_the_model(monkeypatch, tmp_path):
-    PIL.Image.new("RGB", (64, 64)).save(tmp_path / "a.png")
     calls = []
 
     class _Recorder:
@@ -441,9 +526,11 @@ def test_the_edit_command_passes_no_snapback_to_the_model(monkeypatch, tmp_path)
             calls.append(kwargs)
 
     command = ideogram4_6_edit_generate.Ideogram46EditCommand
-    base = ["--image-paths", str(tmp_path / "a.png"), "--steps", "3"]
-    command.generate(_Recorder(), _parse(monkeypatch, ideogram4_6_edit_generate, base), 5, "x")
-    command.generate(_Recorder(), _parse(monkeypatch, ideogram4_6_edit_generate, [*base, "--no-snapback"]), 5, "x")
+    base = ["--image-paths", _Support.reference(tmp_path, size=(64, 64)), "--steps", "3"]
+    command.generate(_Recorder(), _Support.parse(monkeypatch, ideogram4_6_edit_generate, base), 5, "x")
+    command.generate(
+        _Recorder(), _Support.parse(monkeypatch, ideogram4_6_edit_generate, [*base, "--no-snapback"]), 5, "x"
+    )
 
     assert [call["snapback"] for call in calls] == [True, False]
     assert calls[0]["num_inference_steps"] == 3 and calls[0]["width"] is None and calls[0]["height"] is None

@@ -46,7 +46,9 @@ class Ideogram46Command:
         if CommandLineParser._option_was_provided("--negative-prompt"):
             raise ValueError("--negative-prompt is not supported for Ideogram 4.6. Describe what you want instead.")
         Ideogram46LatentCreator.validate_dimensions(width=args.width, height=args.height)
-        return ConfigResolution.resolve_restricted(args.model, DEFAULT_MODEL, model_path=args.model_path)
+        return ConfigResolution.resolve_restricted(
+            args.model, DEFAULT_MODEL, model_path=args.model_path, base_model=args.base_model
+        )
 
     @staticmethod
     def load(args: Namespace) -> Ideogram46:
