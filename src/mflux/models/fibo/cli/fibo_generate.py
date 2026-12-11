@@ -1,5 +1,7 @@
 from mflux.callbacks.callback_manager import CallbackManager
+from mflux.callbacks.shutdown_state import ShutdownState
 from mflux.cli.defaults import defaults as ui_defaults
+from mflux.cli.graceful_shutdown import GracefulShutdown
 from mflux.cli.parser.parsers import CommandLineParser
 from mflux.models.common.config.model_config import ModelConfig
 from mflux.models.fibo.latent_creator.fibo_latent_creator import FiboLatentCreator
@@ -24,6 +26,7 @@ def build_parser() -> CommandLineParser:
     return parser
 
 
+@GracefulShutdown.cli_entrypoint
 def main():
     # 0. Parse command line arguments
     parser = build_parser()
@@ -68,6 +71,7 @@ def main():
         )
 
         for seed in args.seed:
+            ShutdownState.raise_if_requested()  # A stop during the last seed's save ends here.
             # 3. Generate an image for each seed value
             image = fibo.generate_image(
                 seed=seed,

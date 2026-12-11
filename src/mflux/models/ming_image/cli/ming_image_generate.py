@@ -1,4 +1,6 @@
 from mflux.callbacks.callback_manager import CallbackManager
+from mflux.callbacks.shutdown_state import ShutdownState
+from mflux.cli.graceful_shutdown import GracefulShutdown
 from mflux.cli.parser.parsers import CommandLineParser
 from mflux.models.common.resolution.config_resolution import ConfigResolution
 from mflux.models.ming_image.latent_creator.ming_latent_creator import MingLatentCreator
@@ -37,6 +39,7 @@ def build_parser() -> CommandLineParser:
     return parser
 
 
+@GracefulShutdown.cli_entrypoint
 def main():
     parser = build_parser()
     args = parser.parse_args()
@@ -60,6 +63,7 @@ def main():
         model.encode_prompt(prompt)
         model.release_text_encoder()
         for seed in args.seed:
+            ShutdownState.raise_if_requested()  # A stop during the last seed's save ends here.
             image = model.generate_image(
                 seed=seed,
                 prompt=prompt,
