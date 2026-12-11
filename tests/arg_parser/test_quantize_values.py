@@ -89,6 +89,21 @@ def test_a_sidecar_quantize_fills_a_missing_q_but_not_q_none(tmp_path):
 
 
 @pytest.mark.fast
+def test_a_sidecar_of_an_unquantized_run_replays_on_the_upstream_weights(tmp_path):
+    # quantize: null is a bf16 run (before #938, or -q none): replaying it must not pick a memory tier
+    sidecar = tmp_path / "meta.json"
+    metadata = {"mflux_version": "0.4.0", "model": "dev", "seed": 1, "steps": 4, "guidance": None, "quantize": None}
+    metadata |= {"lora_paths": None, "lora_scales": None, "image": None, "image_strength": None}
+    sidecar.write_text(json.dumps(metadata))
+    with patch("sys.argv", ARGV + ["--config-from-metadata", str(sidecar)]):
+        args = _parser().parse_args()
+    assert args.quantize is None
+    assert PrequantizedResolution._cli_request == PrequantizedResolution.UPSTREAM
+    with patch("sys.argv", ARGV + ["-q", "4", "--config-from-metadata", str(sidecar)]):
+        assert _parser().parse_args().quantize == 4
+
+
+@pytest.mark.fast
 def test_mflux_save_parses_the_new_spellings_without_a_pre_quantized_lookup():
     # mflux-save runs with the repos off; -q bf16 / none both save the unquantized weights
     parser = CommandLineParser(description="save")

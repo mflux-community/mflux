@@ -648,6 +648,11 @@ class CommandLineParser(argparse.ArgumentParser):
                 namespace.guidance = guidance_from_metadata
             if namespace.quantize is None:
                 namespace.quantize = prior_gen_metadata.get("quantize", None)
+                if namespace.quantize is None and "quantize" in prior_gen_metadata:
+                    # The recorded run was unquantized: replay it on the upstream weights, not the memory tier (#938)
+                    from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
+
+                    namespace.quantize = PrequantizedResolution.UPSTREAM
             seed_from_metadata = prior_gen_metadata.get("seed", None)
             if namespace.seed is None and seed_from_metadata is not None:
                 namespace.seed = [seed_from_metadata]
