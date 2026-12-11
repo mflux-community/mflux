@@ -11,11 +11,13 @@ from mflux.cli.graceful_shutdown import GracefulShutdown
 from mflux.cli.parser.parsers import CommandLineParser, lora_init_kwargs_from_args
 from mflux.models.common.config.model_config import ModelConfig
 from mflux.models.common.resolution.config_resolution import ConfigResolution
+from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
 from mflux.models.common.vae.vae_decode_options import VAEDecodeOptions
 from mflux.models.fibo2.latent_creator.fibo2_latent_creator import Fibo2LatentCreator
 from mflux.models.fibo2.model.fibo2_text_encoder.fibo2_caption_check import Fibo2CaptionCheck
 from mflux.models.fibo2.model.fibo2_text_encoder.prompt_encoder import Fibo2PromptEncoder
 from mflux.models.fibo2.variants.txt2img.fibo2 import Fibo2
+from mflux.models.fibo2.weights.fibo2_weight_definition import Fibo2WeightDefinition
 from mflux.models.fibo_vlm.model.fibo_vlm import FiboVLM
 from mflux.utils.dimension_resolver import DimensionResolver
 from mflux.utils.exceptions import PromptFileReadError, StopImageGenerationException
@@ -161,7 +163,16 @@ def main():
     expanded_prompt = None
     if args.expand_prompt:
         try:
-            expanded_prompt = Fibo2Command.expand_prompt(PromptUtil.read_prompt(args), args.quantize)
+            # Without -q the VLM follows the level FIBO 2 will load at, as it does with -q N (#938)
+            vlm_quantize = PrequantizedResolution.picked_bits(
+                model_config,
+                args.model_path,
+                args.quantize,
+                has_loras=bool(args.lora_paths),
+                bake_lora=args.bake_lora,
+                **PrequantizedResolution.layout(Fibo2WeightDefinition),
+            )
+            expanded_prompt = Fibo2Command.expand_prompt(PromptUtil.read_prompt(args), vlm_quantize)
         except PromptFileReadError as exc:
             print(exc)
             return

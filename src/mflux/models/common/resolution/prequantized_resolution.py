@@ -124,6 +124,29 @@ class PrequantizedResolution:
         return min(published, default=None)
 
     @staticmethod
+    def picked_bits(
+        model_config,
+        model_path: str | None,
+        quantize: int | None,
+        has_loras: bool = False,
+        bake_lora: bool = True,
+        upstream_patterns: list[str] | None = None,
+        saved_subdirs: list[str] | None = None,
+    ) -> int | None:
+        # The bit width the model will load at, for a helper model loaded beside it (FIBO 2's prompt expander):
+        # -q N as given, else the level of the pre-quantized repo the resolution picks, None for bf16 or upstream.
+        if quantize is not None:
+            return quantize
+        root, _, _ = PrequantizedResolution._resolve(
+            model_config, model_path, None, has_loras, bake_lora, upstream_patterns, saved_subdirs, quiet=True
+        )
+        stem = model_config.mflux_repo_stem
+        prefix = f"{PrequantizedResolution.ORG}/{stem}-mflux-q"
+        if stem is None or model_path is not None or not root.startswith(prefix):
+            return None
+        return int(root[len(prefix) :])
+
+    @staticmethod
     def level_name(level: int) -> str:
         return "bf16" if level == PrequantizedResolution.BF16_LEVEL else f"q{level}"
 
@@ -151,6 +174,7 @@ class PrequantizedResolution:
         bake_lora: bool,
         upstream_patterns: list[str] | None,
         saved_subdirs: list[str] | None,
+        quiet: bool = False,
     ) -> tuple[str, str, bool]:
         # (root, reason, whether the reason explains an upstream load at info level). First match wins.
         upstream = model_config.model_name
@@ -204,9 +228,11 @@ class PrequantizedResolution:
         upstream_cached = PrequantizedResolution._upstream_cached(upstream, upstream_patterns)
         if upstream_cached and not PrequantizedResolution._repo_cached(repo, saved_subdirs):
             # Someone who already has the upstream weights does not download a second copy (anthonywu, d#794)
-            print(
-                f"ℹ️  {repo} is a smaller download of this model; the cached upstream weights are used.", file=sys.stderr
-            )
+            if not quiet:
+                print(
+                    f"ℹ️  {repo} is a smaller download of this model; the cached upstream weights are used.",
+                    file=sys.stderr,
+                )
             return upstream, PrequantizedResolution._UPSTREAM_CACHED, True
         return repo, reason, False
 

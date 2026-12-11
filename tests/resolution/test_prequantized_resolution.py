@@ -568,3 +568,35 @@ def test_every_auto_pick_is_a_repo_in_the_org(monkeypatch, gb):
         stem, level = root.removeprefix("mflux-community/").rsplit("-mflux-", 1)
         assert stem == config.mflux_repo_stem, key
         assert level in listing[stem], f"{key}: {root}"
+
+
+# A helper model loaded beside the main one (FIBO 2's prompt expander) gets the level the main model loads at.
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(("gb", "bits"), [(16, 4), (24, 6), (48, 8), (128, None)])
+def test_picked_bits_follows_the_memory_tier(monkeypatch, gb, bits):
+    _auto(monkeypatch, gb)
+    assert PrequantizedResolution.picked_bits(AVAILABLE_MODELS["fibo2"], None, None) == bits
+
+
+@pytest.mark.fast
+def test_picked_bits_keeps_an_explicit_q_and_none_for_the_upstream_weights(monkeypatch):
+    _auto(monkeypatch, 16)
+    config = AVAILABLE_MODELS["fibo2"]
+    assert PrequantizedResolution.picked_bits(config, None, 6) == 6
+    # Cached upstream, a given path and -q none all load unquantized, as before
+    _cache(monkeypatch, config.model_name)
+    assert PrequantizedResolution.picked_bits(config, None, None, upstream_patterns=PATTERNS) is None
+    assert PrequantizedResolution.picked_bits(config, "/some/path", None) is None
+    monkeypatch.setattr(PrequantizedResolution, "_cli_request", PrequantizedResolution.UPSTREAM)
+    assert PrequantizedResolution.picked_bits(config, None, None) is None
+
+
+@pytest.mark.fast
+def test_picked_bits_does_not_print_the_cached_upstream_hint(monkeypatch, capsys):
+    _auto(monkeypatch, 16)
+    config = AVAILABLE_MODELS["fibo2"]
+    _cache(monkeypatch, config.model_name)
+    PrequantizedResolution.picked_bits(config, None, None, upstream_patterns=PATTERNS)
+    assert capsys.readouterr().err == ""
