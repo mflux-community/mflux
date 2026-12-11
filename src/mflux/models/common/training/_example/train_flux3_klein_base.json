@@ -1,0 +1,50 @@
+{
+  "model": "flux3-image-klein-base",
+  "model_path": "mflux-community/flux-3-image-klein-base-mflux-q8",
+  "data": "images/",
+  "seed": 42,
+  "steps": 28,
+  "guidance": 4.0,
+  "quantize": 8,
+  "max_resolution": 512,
+  "low_ram": true,
+  "cache_limit_gb": 1.5,
+  "gradient_checkpointing": true,
+  "training_loop": {
+    "num_epochs": 20,
+    "batch_size": 1,
+    "timestep_type": "sigmoid"
+  },
+  "optimizer": {
+    "name": "AdamW",
+    "learning_rate": 1e-4,
+    "lr_warmup_steps": 0,
+    "optimizer_params": { "betas": [0.9, 0.95] }
+  },
+  "checkpoint": {
+    "save_frequency": 50,
+    "output_path": "training"
+  },
+  "lora_layers": {
+    "targets": [
+      { "module_path": "mode_blocks.image.{block}.attn.to_q", "blocks": { "start": 0, "end": 5 }, "rank": 32, "alpha": 32 },
+      { "module_path": "mode_blocks.image.{block}.attn.to_k", "blocks": { "start": 0, "end": 5 }, "rank": 32, "alpha": 32 },
+      { "module_path": "mode_blocks.image.{block}.attn.to_v", "blocks": { "start": 0, "end": 5 }, "rank": 32, "alpha": 32 },
+      { "module_path": "mode_blocks.image.{block}.attn.to_out", "blocks": { "start": 0, "end": 5 }, "rank": 32, "alpha": 32 },
+      { "module_path": "mode_blocks.image.{block}.ff.linear_in", "blocks": { "start": 0, "end": 5 }, "rank": 32, "alpha": 32 },
+      { "module_path": "mode_blocks.image.{block}.ff.linear_out", "blocks": { "start": 0, "end": 5 }, "rank": 32, "alpha": 32 },
+      { "module_path": "txt_mode_blocks.{block}.attn.to_q", "blocks": { "start": 0, "end": 5 }, "rank": 32, "alpha": 32 },
+      { "module_path": "txt_mode_blocks.{block}.attn.to_k", "blocks": { "start": 0, "end": 5 }, "rank": 32, "alpha": 32 },
+      { "module_path": "txt_mode_blocks.{block}.attn.to_v", "blocks": { "start": 0, "end": 5 }, "rank": 32, "alpha": 32 },
+      { "module_path": "txt_mode_blocks.{block}.attn.to_out", "blocks": { "start": 0, "end": 5 }, "rank": 32, "alpha": 32 },
+      { "module_path": "txt_mode_blocks.{block}.ff.linear_in", "blocks": { "start": 0, "end": 5 }, "rank": 32, "alpha": 32 },
+      { "module_path": "txt_mode_blocks.{block}.ff.linear_out", "blocks": { "start": 0, "end": 5 }, "rank": 32, "alpha": 32 },
+      { "module_path": "single_transformer_blocks.{block}.attn.to_q", "blocks": { "start": 0, "end": 28 }, "rank": 32, "alpha": 32 },
+      { "module_path": "single_transformer_blocks.{block}.attn.to_k", "blocks": { "start": 0, "end": 28 }, "rank": 32, "alpha": 32 },
+      { "module_path": "single_transformer_blocks.{block}.attn.to_v", "blocks": { "start": 0, "end": 28 }, "rank": 32, "alpha": 32 },
+      { "module_path": "single_transformer_blocks.{block}.attn.to_out", "blocks": { "start": 0, "end": 28 }, "rank": 32, "alpha": 32 },
+      { "module_path": "single_transformer_blocks.{block}.ff.linear_in", "blocks": { "start": 0, "end": 28 }, "rank": 32, "alpha": 32 },
+      { "module_path": "single_transformer_blocks.{block}.ff.linear_out", "blocks": { "start": 0, "end": 28 }, "rank": 32, "alpha": 32 }
+    ]
+  }
+}
