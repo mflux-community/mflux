@@ -1,6 +1,7 @@
 from argparse import Namespace
 
 from mflux.callbacks.callback_manager import CallbackManager
+from mflux.cli.graceful_shutdown import GracefulShutdown
 from mflux.cli.parser.parsers import CommandLineParser
 from mflux.models.common.config.model_config import ModelConfig
 from mflux.models.common.resolution.config_resolution import ConfigResolution
@@ -67,6 +68,7 @@ class Ideogram46Command:
         )
 
 
+@GracefulShutdown.cli_entrypoint
 def main():
     parser = build_parser()
     args = parser.parse_args()
