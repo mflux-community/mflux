@@ -15,7 +15,7 @@ from mflux.models.common.lora.layer.linear_lora_layer import LoRALinear
 from mflux.models.common.lora.mapping.lora_loader import LoRALoader
 from mflux.models.common.training.dataset.batch import DataItem
 from mflux.models.common.training.runner import TrainingRunner
-from mflux.models.common.training.state.training_spec import LoraTargetSpec
+from mflux.models.common.training.state.training_spec import LoraTargetSpec, TrainingLoopSpec
 from mflux.models.common.training.trainer import TrainingTrainer
 from mflux.models.flux3.latent_creator.flux3_latent_creator import Flux3LatentCreator
 from mflux.models.flux3.training_adapter import flux3_training_adapter as adapter_module
@@ -41,7 +41,7 @@ class _Adapter:
             steps=4,
             guidance=4.0,
             quantize=quantize,
-            training_loop=SimpleNamespace(timestep_type=timestep_type),
+            training_loop=TrainingLoopSpec(num_epochs=1, batch_size=1, timestep_type=timestep_type),
             lora_layers=SimpleNamespace(targets=targets or []),
             monitoring=None if preview_prompts is None else SimpleNamespace(preview_prompts=preview_prompts),
         )
