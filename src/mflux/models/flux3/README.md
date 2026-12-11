@@ -148,12 +148,19 @@ Train with unquantized, 4-bit, or 8-bit weights. Set `training_loop.timestep_typ
 `shift`, or `uniform`. Klein Base samples continuous noise levels, so omit `timestep_low` and `timestep_high`.
 The [common training guide](../common/README.md#training-lora) covers data layout and checkpoint files.
 
-Load the exported adapter on the Base or Distilled checkpoint. This command uses Distilled and applies the adapter
+From the training output directory, extract the adapter from its checkpoint ZIP. Replace `0000050` in both filenames
+with the seven-digit step number of the checkpoint you want to use.
+
+```sh
+unzip checkpoints/0000050_checkpoint.zip 0000050_adapter.safetensors
+```
+
+Load the extracted adapter on the Base or Distilled checkpoint. This command uses Distilled and applies the adapter
 as runtime layers at strength 0.75.
 
 ```sh
 mflux-generate-flux3 --model flux3-image-klein -q 8 --no-bake-lora \
-  --lora /path/to/adapter.safetensors 0.75 \
+  --lora ./0000050_adapter.safetensors 0.75 \
   --seed 42 --prompt "A lighthouse on a cliff above the sea at dawn."
 ```
 
