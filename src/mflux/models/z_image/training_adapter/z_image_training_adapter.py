@@ -14,6 +14,7 @@ from mflux.models.common.training.state.training_spec import TrainingSpec
 from mflux.models.common.training.utils import TrainingUtil
 from mflux.models.z_image.latent_creator.z_image_latent_creator import ZImageLatentCreator
 from mflux.models.z_image.model.z_image_text_encoder.prompt_encoder import PromptEncoder
+from mflux.models.z_image.model.z_image_transformer.attention import ZImageAttention
 from mflux.models.z_image.variants.z_image import ZImage
 from mflux.models.z_image.weights.z_image_lora_mapping import ZImageLoRAMapping
 from mflux.utils.version_util import VersionUtil
@@ -46,6 +47,8 @@ class ZImageTrainingAdapter(TrainingAdapter):
         self._z.vae.freeze()
         self._z.transformer.freeze()
         self._z.text_encoder.freeze()
+        # The fused QK-norm + RoPE kernel has no gradient: training uses the composed ops, previews the kernel
+        ZImageAttention.set_fused(self._z.transformer, False)
 
     def set_gradient_checkpointing(self, enabled: bool) -> None:
         self._z.transformer.gradient_checkpointing = enabled
@@ -86,15 +89,19 @@ class ZImageTrainingAdapter(TrainingAdapter):
         image_paths: list[Path | str] | None = None,
     ):
         # Show samples without the training adapter, matching inference behavior.
-        with self._assistant_disabled():
-            return self._z.generate_image(
-                seed=seed,
-                prompt=prompt,
-                num_inference_steps=steps,
-                height=height,
-                width=width,
-                guidance=self._guidance,
-            )
+        ZImageAttention.set_fused(self._z.transformer, True)
+        try:
+            with self._assistant_disabled():
+                return self._z.generate_image(
+                    seed=seed,
+                    prompt=prompt,
+                    num_inference_steps=steps,
+                    height=height,
+                    width=width,
+                    guidance=self._guidance,
+                )
+        finally:
+            ZImageAttention.set_fused(self._z.transformer, False)
 
     def save_lora_adapter(self, *, path: Path, training_spec: TrainingSpec) -> None:  # noqa: ARG002
         # Save in a Z-image-compatible namespace so it loads via ZImageLoRAMapping.
