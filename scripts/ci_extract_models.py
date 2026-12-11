@@ -342,6 +342,15 @@ OVERLAY: dict[str, tuple[str, str, str, list[str], list[str], str, list[str] | N
         "active",
         STANDARD_QUANTS,
     ),
+    "ideogram-4.6-dev": (
+        "image",
+        "ideogram4.6",
+        "ideogram4.6-dev",
+        ["mflux-generate-ideogram4.6", "mflux-generate-ideogram4.6-edit"],
+        [],
+        "active",
+        ["q8", "bf16"],
+    ),
     "boogu-image-turbo": (
         "image",
         "boogu",

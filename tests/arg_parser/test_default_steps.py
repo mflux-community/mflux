@@ -21,6 +21,7 @@ from mflux.models.flux.cli import flux_generate
 from mflux.models.flux2.cli import flux2_edit_generate, flux2_generate
 from mflux.models.flux3.cli import flux3_edit_generate, flux3_generate
 from mflux.models.ideogram4.cli import ideogram4_generate
+from mflux.models.ideogram4_6.cli import ideogram4_6_edit_generate, ideogram4_6_generate
 from mflux.models.iris.cli import iris_generate
 from mflux.models.krea2.cli import krea2_controlnet_generate, krea2_generate
 from mflux.models.lens.cli import lens_generate
@@ -38,6 +39,7 @@ _EXTRA_ARGV = {
     "dreamlite_edit_generate": ["--image-paths", "a.png"],
     "flux2_edit_generate": ["--image-paths", "a.png"],
     "flux3_edit_generate": ["--image-paths", "a.png"],
+    "ideogram4_6_edit_generate": ["--image-paths", "a.png"],
     "qwen_image_edit_generate": ["--image-paths", "a.png"],
     "fibo_edit": ["--image-path", "a.png"],
     "z_image_turbo_generate_controlnet": ["--control", "a.png"],
@@ -69,6 +71,8 @@ CLI_DEFAULTS = [
     (ernie_image_generate, "ernie-image", 50),
     (ernie_image_turbo_generate, "ernie-image-turbo", 8),
     (ideogram4_generate, "ideogram-4-fp8", 20),
+    (ideogram4_6_generate, "ideogram-4.6-dev", 12),
+    (ideogram4_6_edit_generate, "ideogram-4.6-dev", 12),
 ]
 
 # Registry entries with no --steps default of their own. The SeedVR2 upscalers never run

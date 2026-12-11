@@ -335,6 +335,11 @@ class ModelConfig:
     def ideogram4_fp8() -> "ModelConfig":
         return AVAILABLE_MODELS["ideogram-4-fp8"]
 
+    @staticmethod
+    @lru_cache
+    def ideogram4_6_dev() -> "ModelConfig":
+        return AVAILABLE_MODELS["ideogram-4.6-dev"]
+
     def x_embedder_input_dim(self) -> int:
         if "Fill" in self.model_name:
             return 384
@@ -1102,6 +1107,23 @@ AVAILABLE_MODELS = {
         num_train_steps=None,
         max_sequence_length=2048,
         supports_guidance=True,
+        requires_sigma_shift=False,
+    ),
+    "ideogram-4.6-dev": ModelConfig(
+        priority=25,
+        aliases=[
+            "ideogram-4.6-dev",
+            "ideogram4.6-dev",
+            "ideogram-4.6",
+            "ideogram4.6",
+        ],
+        model_name="ideogram-ai/Ideogram-4.6-dev",
+        base_model=None,
+        controlnet_model=None,
+        custom_transformer_model=None,
+        num_train_steps=None,
+        max_sequence_length=2048,
+        supports_guidance=False,
         requires_sigma_shift=False,
     ),
     "boogu-image-turbo": ModelConfig(
