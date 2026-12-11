@@ -77,8 +77,8 @@ def test_seedvr2_quantize_choices(seedvr2_upscale_parser, seedvr2_upscale_minima
             args = seedvr2_upscale_parser.parse_args()
             assert args.quantize == int(q)
 
-    # Invalid choice
-    with patch("sys.argv", seedvr2_upscale_minimal_argv + ["--quantize", "16"]):
+    # 16 is the unquantized level since #938, so 7 is the invalid one
+    with patch("sys.argv", seedvr2_upscale_minimal_argv + ["--quantize", "7"]):
         with pytest.raises(SystemExit):
             seedvr2_upscale_parser.parse_args()
 

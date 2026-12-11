@@ -61,6 +61,7 @@ _CONVERTER_WIRE_TYPES = {
     _parsers.positive_fraction: "float",
     _parsers.vae_tile_size: "int",
     _parsers.int_or_special_value: "int-or-scale",
+    _parsers.quantize_value: "str",  # 3-8 bits, 16/bf16 or none/off/0 (#938)
     Path: "path",
 }
 
