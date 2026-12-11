@@ -100,11 +100,14 @@ class Flux3Transformer(nn.Module):
         ids["txt"] = txt_ids
         rotary = {m: self.pos_embed(ids[m]) for m in streams}
 
+        gradient_checkpointing = getattr(self, "gradient_checkpointing", False)
+
         # Per-mode stage: each mode attends only within itself.
         for d in range(len(self.txt_mode_blocks)):
             for m in streams:
                 block = self.txt_mode_blocks[d] if m == "txt" else self.mode_blocks[m][d]
-                streams[m] = block(streams[m], rotary[m], early[m])
+                run_block = nn.utils.checkpoint(block) if gradient_checkpointing else block
+                streams[m] = run_block(streams[m], rotary[m], early[m])
 
         # Single stream over [image, image_cond, text] with per-token modulation.
         order = list(streams)
@@ -117,7 +120,8 @@ class Flux3Transformer(nn.Module):
             for i in range(3)
         )
         for block in self.single_transformer_blocks:
-            x = block(x, single_rotary, single_mod)
+            run_block = nn.utils.checkpoint(block) if gradient_checkpointing else block
+            x = run_block(x, single_rotary, single_mod)
 
         x = self.norm_out(x[:, :num_image], vec["image"])
         return self.proj_out(x)

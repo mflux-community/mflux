@@ -28,6 +28,7 @@ from mflux.models.ernie_image.training_adapter.ernie_training_adapter import Ern
 from mflux.models.fibo2.training_adapter.fibo2_training_adapter import Fibo2TrainingAdapter
 from mflux.models.flux2.training_adapter.flux2_edit_training_adapter import Flux2EditTrainingAdapter
 from mflux.models.flux2.training_adapter.flux2_training_adapter import Flux2TrainingAdapter
+from mflux.models.flux3.training_adapter.flux3_training_adapter import Flux3TrainingAdapter
 from mflux.models.iris.training_adapter.iris_training_adapter import IrisTrainingAdapter
 from mflux.models.krea2.training_adapter.krea2_training_adapter import Krea2TrainingAdapter
 from mflux.models.qwen21.training_adapter.qwen21_comfy_lora import Qwen21ComfyLoRA
@@ -106,6 +107,10 @@ class TrainingRunner:
             ModelConfig.krea2().model_name,
             ModelConfig.krea2_raw().model_name,
         }
+        is_flux3 = model_config.model_name in {
+            ModelConfig.flux3_image_klein().model_name,
+            ModelConfig.flux3_image_klein_base().model_name,
+        }
         is_fibo2 = model_config.model_name == ModelConfig.fibo2().model_name
         is_iris = model_config.model_name == ModelConfig.iris_3b().model_name
         is_anima = model_config.model_name == ModelConfig.anima_base().model_name
@@ -124,6 +129,8 @@ class TrainingRunner:
             adapter_class = Flux2EditTrainingAdapter
         elif is_flux2:
             adapter_class = Flux2TrainingAdapter
+        elif is_flux3:
+            adapter_class = Flux3TrainingAdapter
         elif is_krea2:
             adapter_class = Krea2TrainingAdapter
         elif is_fibo2:
@@ -140,7 +147,10 @@ class TrainingRunner:
         else:
             raise ValueError("Flux1 training is no longer supported.")
 
-        TrainingRunner._check_timestep_options(adapter_class, training_spec)
+        if is_flux3:
+            Flux3TrainingAdapter.validate_spec(training_spec, model_config)
+        else:
+            TrainingRunner._check_timestep_options(adapter_class, training_spec)
         adapter = adapter_class(
             model_config=model_config, quantize=training_spec.quantize, model_path=training_spec.model_path
         )

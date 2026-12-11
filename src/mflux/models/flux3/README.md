@@ -128,6 +128,35 @@ On a picture padded on the left and the top (distilled model, `-q 8`, seed 42), 
 
 A LoRA extracted from the difference between Base and the distilled model, such as [WAS/flux3_klein](https://huggingface.co/WAS/flux3_klein), also changes the q and k norm scales of each attention, with ComfyUI `.diff` keys (`diffusion_model.single_blocks.0.norm.query_norm.diff`). mflux adds these to the norms when it bakes the LoRA, which is the default. Such a LoRA moves the weights of Base toward the distilled model, so use it with `--model flux3-image-klein-base`. Base keeps its own layers and its default steps and guidance; for the distilled model itself, use the default model without the LoRA. On the distilled model, the LoRA adds the difference a second time. With `--no-bake-lora`, such a LoRA stops with an error before it changes the model.
 
+## LoRA training
+
+Use `mflux-train` with `flux3-image-klein-base` to train a text-to-image LoRA locally on Apple Silicon. The
+[Q8 training example](../common/training/_example/train_flux3_klein_base.json) uses 512 px, gradient checkpointing,
+and a disk cache for encoded data. Use MLX 0.32.4 or later for the memory-efficient attention backward pass.
+
+Copy the JSON example to your training directory. Set `data` to a folder of training images with matching
+`.txt` scene captions, and set `checkpoint.output_path` to the directory for outputs. The example uses the
+community Q8 weights. Set `model_path` to your local Q8 checkpoint if you already have it.
+
+```sh
+mflux-train --config /path/to/train_flux3_klein_base.json --dry-run
+mflux-train --config /path/to/train_flux3_klein_base.json
+mflux-train --resume /path/to/checkpoint.zip
+```
+
+Train with unquantized, 4-bit, or 8-bit weights. Set `training_loop.timestep_type` to `sigmoid` (default),
+`shift`, or `uniform`. Klein Base samples continuous noise levels, so omit `timestep_low` and `timestep_high`.
+The [common training guide](../common/README.md#training-lora) covers data layout and checkpoint files.
+
+Load the exported adapter on the Base or Distilled checkpoint. This command uses Distilled and applies the adapter
+as runtime layers at strength 0.75.
+
+```sh
+mflux-generate-flux3 --model flux3-image-klein -q 8 --no-bake-lora \
+  --lora /path/to/adapter.safetensors 0.75 \
+  --seed 42 --prompt "A lighthouse on a cliff above the sea at dawn."
+```
+
 ## Quantization
 `-q 4`, `-q 6` and `-q 8` quantize the model when it loads. Measured on an M4 Pro (64 GB), distilled model, 1024×1024, 16 steps, seed fixed. The PSNR compares each image with the unquantized one (the quantized images look clean; the difference is in fine detail):
 
@@ -180,5 +209,5 @@ Measured as a decode of saved latents, with only the VAE loaded (`-q 8` latents,
 - `--guidance` only matters for the Base checkpoint. The distilled checkpoint ignores it with a warning.
 - Both commands accept `--model flux3-image-klein` (default, aliases `flux3-klein`, `flux3`, `flux-3-image-klein`) and `--model flux3-image-klein-base` (aliases `flux3-klein-base`, `flux3-base`, `flux-3-image-klein-base`).
 - The VAE is the FLUX.2 VAE (identical weights).
-- Not ported from the reference implementation: the prompt upsampler (a separate 18.8 GB model), the NSFW safety classifier, the FP8 and NVFP4 transformer variants, and LoRA training. `mflux-train` is not available for this model.
+- Not ported from the reference implementation: the prompt upsampler (a separate 18.8 GB model), the NSFW safety classifier, and the FP8 and NVFP4 transformer variants.
 - Slow golden tests run at 512×512 or smaller: `tests/image_generation/test_generate_image_flux3_klein.py` and `..._flux3_klein_edit.py`.
