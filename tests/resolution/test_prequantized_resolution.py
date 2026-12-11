@@ -2,6 +2,7 @@
 # everything else on the weights it loads today: a path, a third-party name, no -q, a model without a repo, a baked
 # LoRA, a missing level, and an upstream download already in the cache.
 
+import copy
 import json
 import sys
 from pathlib import Path
@@ -317,3 +318,285 @@ def test_a_level_the_org_does_not_publish_stays_upstream(monkeypatch):
     config = ModelConfig.from_name("dev")
     root, _ = PrequantizedResolution.resolve(config, None, 2)
     assert root == config.model_name
+
+
+# Without -q on the command line, the level comes from the Mac's memory (d#794). The memory read is mocked.
+
+GB = 2**30
+
+
+def _auto(monkeypatch, gb):
+    monkeypatch.setattr(PrequantizedResolution, "_cli_request", PrequantizedResolution.AUTO)
+    monkeypatch.setattr(PrequantizedResolution, "_memory_bytes", staticmethod(lambda: None if gb is None else int(gb * GB)))  # fmt: off
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    ("gb", "level"),
+    [
+        (8, "q3"),
+        (15, "q3"),
+        (16, "q4"),
+        (18, "q4"),
+        (23, "q4"),
+        (24, "q6"),
+        (32, "q6"),
+        (35, "q6"),
+        (36, "q8"),
+        (48, "q8"),
+        (63, "q8"),
+        (64, "bf16"),
+        (128, "bf16"),
+    ],  # fmt: off
+)
+def test_auto_tier_boundaries(monkeypatch, gb, level):
+    _auto(monkeypatch, gb)
+    assert PrequantizedResolution.resolve(ModelConfig.z_image_turbo(), None, None) == (
+        f"mflux-community/z-image-turbo-mflux-{level}",
+        f"auto: {gb} GB",
+    )
+
+
+@pytest.mark.fast
+def test_auto_reads_whole_gigabytes_from_the_reported_bytes():
+    # A 16 GB Mac reports 17179869184 bytes
+    config = ModelConfig.z_image_turbo()
+    assert PrequantizedResolution.auto_level(config, 17179869184) == (4, "auto: 16 GB")
+    assert PrequantizedResolution.auto_level(config, 16 * GB - 2**20)[0] == 4
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(("gb", "level"), [(8, "q3"), (16, "q3"), (18, "q4"), (24, "q6"), (64, "bf16")])
+def test_auto_max_auto_q_caps_the_level(monkeypatch, gb, level):
+    # Qwen-Image: q3 on a 16 GB Mac instead of the tier's q4
+    _auto(monkeypatch, gb)
+    config = AVAILABLE_MODELS["qwen-image"]
+    assert config.max_auto_q == {16: 3}
+    assert PrequantizedResolution.resolve(config, None, None)[0] == f"mflux-community/qwen-image-2512-mflux-{level}"
+
+
+@pytest.mark.fast
+def test_auto_cap_reason_names_the_model_cap(monkeypatch):
+    _auto(monkeypatch, 16)
+    assert PrequantizedResolution.resolve(AVAILABLE_MODELS["qwen-image"], None, None)[1] == "auto: 16 GB, q3 for this model"  # fmt: off
+
+
+@pytest.mark.fast
+def test_auto_the_smallest_cap_at_or_above_the_memory_applies():
+    capped = copy.copy(ModelConfig.z_image_turbo())
+    capped.max_auto_q = {16: 3, 36: 4}
+    assert PrequantizedResolution.auto_level(capped, 16 * GB)[0] == 3
+    assert PrequantizedResolution.auto_level(capped, 24 * GB)[0] == 4
+    assert PrequantizedResolution.auto_level(capped, 48 * GB)[0] == 8
+    # A cap above the tier changes nothing
+    capped.max_auto_q = {16: 8}
+    assert PrequantizedResolution.auto_level(capped, 8 * GB) == (3, "auto: 8 GB")
+
+
+@pytest.mark.fast
+def test_auto_a_missing_level_moves_to_the_nearest_published_one(monkeypatch):
+    # Anima has no q3: an 8 GB Mac gets q4, the lowest level above
+    _auto(monkeypatch, 8)
+    assert PrequantizedResolution.resolve(AVAILABLE_MODELS["anima-turbo"], None, None) == (
+        "mflux-community/anima-turbo-mflux-q4",
+        "auto: 8 GB, q3 not published, q4",
+    )
+    # FLUX.1 Depth has no q4 or q5: a 16 GB Mac gets q3, the highest level below
+    _auto(monkeypatch, 16)
+    assert PrequantizedResolution.resolve(AVAILABLE_MODELS["dev-depth"], None, None)[0] == (
+        "mflux-community/flux-1-dev-depth-mflux-q3"
+    )
+
+
+@pytest.mark.fast
+def test_explicit_q_on_a_missing_level_still_loads_upstream(monkeypatch):
+    # Only the auto pick moves; -q 4 is honored exactly, on the fly (PR 1)
+    _auto(monkeypatch, 16)
+    depth = AVAILABLE_MODELS["dev-depth"]
+    assert PrequantizedResolution.resolve(depth, None, 4)[0] == depth.model_name
+
+
+@pytest.mark.fast
+def test_nearest_level_helper():
+    depth = AVAILABLE_MODELS["dev-depth"]
+    assert PrequantizedResolution.nearest_level(depth, 4) == 3
+    assert PrequantizedResolution.nearest_level(depth, 6) == 6
+    assert PrequantizedResolution.nearest_level(AVAILABLE_MODELS["anima-base"], 3) == 4
+    nothing = copy.copy(ModelConfig.z_image_turbo())
+    nothing.mflux_repo_missing = ("q3", "q4", "q5", "q6", "q8", "bf16")
+    assert PrequantizedResolution.nearest_level(nothing, 4) is None
+
+
+@pytest.mark.fast
+def test_auto_with_unknown_memory_loads_upstream(monkeypatch):
+    _auto(monkeypatch, None)
+    config = ModelConfig.z_image_turbo()
+    assert PrequantizedResolution.resolve(config, None, None) == (config.model_name, "auto: memory size unknown")
+
+
+@pytest.mark.fast
+def test_auto_keeps_the_pr1_rules(monkeypatch):
+    _auto(monkeypatch, 36)
+    config = ModelConfig.z_image_turbo()
+    # a path, a third-party name, a model without a stem
+    assert PrequantizedResolution.resolve(config, "/models/zit", None)[0] == "/models/zit"
+    third_party = ModelConfig.from_name("someone/z-image-turbo-finetune", base_model="z-image-turbo")
+    assert PrequantizedResolution.resolve(third_party, None, None)[0] == "someone/z-image-turbo-finetune"
+    canny = AVAILABLE_MODELS["dev-controlnet-canny"]
+    assert PrequantizedResolution.resolve(canny, None, None)[0] == canny.model_name
+    # a baked LoRA keeps the upstream bf16 weights, unquantized as today
+    assert PrequantizedResolution.resolve(config, None, None, has_loras=True)[0] == config.model_name
+    assert PrequantizedResolution.resolve(config, None, None, has_loras=True, bake_lora=False)[0] == (
+        "mflux-community/z-image-turbo-mflux-q8"
+    )
+    # train and save
+    with PrequantizedResolution.disabled():
+        assert PrequantizedResolution.resolve(config, None, None)[0] == config.model_name
+
+
+@pytest.mark.fast
+def test_auto_bf16_tier_bakes_a_lora_into_the_bf16_repo(monkeypatch):
+    # The bf16 repo has full-precision weights to fold into
+    _auto(monkeypatch, 128)
+    config = ModelConfig.z_image_turbo()
+    assert PrequantizedResolution.resolve(config, None, None, has_loras=True)[0] == (
+        "mflux-community/z-image-turbo-mflux-bf16"
+    )
+
+
+@pytest.mark.fast
+def test_auto_with_the_upstream_cached_keeps_it_with_a_hint(monkeypatch, capsys):
+    _auto(monkeypatch, 36)
+    config = ModelConfig.z_image_turbo()
+    _cache(monkeypatch, config.model_name)
+    assert PrequantizedResolution.resolve(config, None, None, upstream_patterns=PATTERNS)[0] == config.model_name
+    assert "mflux-community/z-image-turbo-mflux-q8" in capsys.readouterr().err
+    # The picked repo cached too: it wins
+    _cache(monkeypatch, config.model_name, "mflux-community/z-image-turbo-mflux-q8")
+    assert PrequantizedResolution.resolve(config, None, None, upstream_patterns=PATTERNS, saved_subdirs=SAVED)[0] == (
+        "mflux-community/z-image-turbo-mflux-q8"
+    )
+
+
+@pytest.mark.fast
+def test_auto_is_off_for_the_python_api(monkeypatch):
+    # No parsed command line: quantize=None keeps the upstream weights, as before #938
+    monkeypatch.setattr(PrequantizedResolution, "_memory_bytes", staticmethod(lambda: 36 * GB))
+    assert PrequantizedResolution._cli_request is None
+    config = ModelConfig.z_image_turbo()
+    assert PrequantizedResolution.resolve(config, None, None) == (config.model_name, "no -q")
+
+
+@pytest.mark.fast
+def test_q_none_forces_the_upstream_weights(monkeypatch):
+    monkeypatch.setattr(PrequantizedResolution, "_cli_request", PrequantizedResolution.UPSTREAM)
+    config = ModelConfig.z_image_turbo()
+    assert PrequantizedResolution.resolve(config, None, None) == (config.model_name, "-q none")
+    assert PrequantizedResolution.resolve(config, "/models/zit", None)[0] == "/models/zit"
+
+
+@pytest.mark.fast
+def test_q_bf16_loads_the_bf16_repo(monkeypatch):
+    monkeypatch.setattr(PrequantizedResolution, "_cli_request", PrequantizedResolution.BF16)
+    config = ModelConfig.z_image_turbo()
+    assert PrequantizedResolution.resolve(config, None, None) == ("mflux-community/z-image-turbo-mflux-bf16", "-q bf16")
+    assert PrequantizedResolution.resolve(config, None, None, has_loras=True)[0] == (
+        "mflux-community/z-image-turbo-mflux-bf16"
+    )
+    canny = AVAILABLE_MODELS["dev-controlnet-canny"]
+    assert PrequantizedResolution.resolve(canny, None, None)[0] == canny.model_name
+
+
+@pytest.mark.fast
+def test_python_api_quantize_16_is_not_the_bf16_repo():
+    # From the API, 16 would reach QuantizationResolution as a 16-bit request; the bf16 repo is a CLI spelling
+    config = ModelConfig.z_image_turbo()
+    assert PrequantizedResolution.resolve(config, None, 16)[0] == config.model_name
+
+
+@pytest.mark.fast
+def test_explicit_q_is_unchanged_whatever_the_request(monkeypatch):
+    _auto(monkeypatch, 8)
+    assert PrequantizedResolution.from_cli(6) == 6
+    assert PrequantizedResolution._cli_request is None
+    assert PrequantizedResolution.resolve(ModelConfig.z_image_turbo(), None, 6)[0] == (
+        "mflux-community/z-image-turbo-mflux-q6"
+    )
+
+
+@pytest.mark.fast
+def test_from_cli_records_the_request():
+    assert PrequantizedResolution.from_cli(None) is None
+    assert PrequantizedResolution._cli_request == PrequantizedResolution.AUTO
+    assert PrequantizedResolution.from_cli(PrequantizedResolution.UPSTREAM) is None
+    assert PrequantizedResolution._cli_request == PrequantizedResolution.UPSTREAM
+    assert PrequantizedResolution.from_cli(PrequantizedResolution.BF16) is None
+    assert PrequantizedResolution._cli_request == PrequantizedResolution.BF16
+    assert PrequantizedResolution.from_cli(4) == 4
+    assert PrequantizedResolution._cli_request is None
+
+
+@pytest.mark.fast
+def test_weights_root_records_the_auto_repo_for_the_sidecar(monkeypatch):
+    _auto(monkeypatch, 24)
+    assert PrequantizedResolution.weights_root(ModelConfig.z_image_turbo(), None, None) == (
+        "mflux-community/z-image-turbo-mflux-q6"
+    )
+    assert GeneratedImage.weights_repo == "mflux-community/z-image-turbo-mflux-q6"
+
+
+@pytest.mark.fast
+def test_every_stem_has_a_bf16_repo_in_the_org(monkeypatch):
+    listing = _org_listing()
+    monkeypatch.setattr(PrequantizedResolution, "_cli_request", PrequantizedResolution.BF16)
+    for key, config in AVAILABLE_MODELS.items():
+        if config.mflux_repo_stem is None:
+            continue
+        assert "bf16" in listing[config.mflux_repo_stem], key
+        assert PrequantizedResolution.resolve(config, None, None)[0] == PrequantizedResolution.repo_id(config.mflux_repo_stem, 16)  # fmt: off
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("gb", [8, 16, 24, 36, 64])
+def test_every_auto_pick_is_a_repo_in_the_org(monkeypatch, gb):
+    listing = _org_listing()
+    _auto(monkeypatch, gb)
+    for key, config in AVAILABLE_MODELS.items():
+        if config.mflux_repo_stem is None:
+            continue
+        root = PrequantizedResolution.resolve(config, None, None)[0]
+        stem, level = root.removeprefix("mflux-community/").rsplit("-mflux-", 1)
+        assert stem == config.mflux_repo_stem, key
+        assert level in listing[stem], f"{key}: {root}"
+
+
+# A helper model loaded beside the main one (FIBO 2's prompt expander) gets the level the main model loads at.
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(("gb", "bits"), [(16, 4), (24, 6), (48, 8), (128, None)])
+def test_picked_bits_follows_the_memory_tier(monkeypatch, gb, bits):
+    _auto(monkeypatch, gb)
+    assert PrequantizedResolution.picked_bits(AVAILABLE_MODELS["fibo2"], None, None) == bits
+
+
+@pytest.mark.fast
+def test_picked_bits_keeps_an_explicit_q_and_none_for_the_upstream_weights(monkeypatch):
+    _auto(monkeypatch, 16)
+    config = AVAILABLE_MODELS["fibo2"]
+    assert PrequantizedResolution.picked_bits(config, None, 6) == 6
+    # Cached upstream, a given path and -q none all load unquantized, as before
+    _cache(monkeypatch, config.model_name)
+    assert PrequantizedResolution.picked_bits(config, None, None, upstream_patterns=PATTERNS) is None
+    assert PrequantizedResolution.picked_bits(config, "/some/path", None) is None
+    monkeypatch.setattr(PrequantizedResolution, "_cli_request", PrequantizedResolution.UPSTREAM)
+    assert PrequantizedResolution.picked_bits(config, None, None) is None
+
+
+@pytest.mark.fast
+def test_picked_bits_does_not_print_the_cached_upstream_hint(monkeypatch, capsys):
+    _auto(monkeypatch, 16)
+    config = AVAILABLE_MODELS["fibo2"]
+    _cache(monkeypatch, config.model_name)
+    PrequantizedResolution.picked_bits(config, None, None, upstream_patterns=PATTERNS)
+    assert capsys.readouterr().err == ""

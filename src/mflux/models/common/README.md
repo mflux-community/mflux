@@ -36,6 +36,8 @@ Quantization reduces memory use and speeds up inference. Most models support `--
 
 For most built-in models, `--quantize N` loads the pre-quantized `mflux-community/<model>-mflux-q<N>` repo, a much smaller download than the upstream bf16 weights. The upstream weights are still used, and quantized as they load, when they are already fully in your Hugging Face cache, when a LoRA is baked in (the bake needs the bf16 weights), when the org has no repo at that level, for `mflux-train` and `mflux-save`, and for a local path or a third-party `--model`. The log line `Weights: ...` says which one was loaded and why.
 
+Without `--quantize`, the command line picks the level from the Mac's memory: q3 below 16 GB, q4 from 16 GB, q6 from 24 GB, q8 from 36 GB and the bf16 repo from 64 GB. Some large models pick a lower level on small Macs (Qwen-Image: q3 at 16 GB). The same exceptions apply, and a baked LoRA keeps the upstream weights unquantized, as before. `--quantize bf16` (or `16`) loads the bf16 repo, and `--quantize none` (or `off`, `0`) loads the upstream weights unquantized. The Python API without `quantize` keeps the upstream weights.
+
 ```sh
 mflux-generate-z-image-turbo \
   --model z-image-turbo \
