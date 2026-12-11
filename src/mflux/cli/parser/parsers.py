@@ -49,6 +49,28 @@ def int_or_special_value(value) -> int | scale_factor.ScaleFactor:
         )
 
 
+def quantize_value(value: str) -> int | str:
+    # -q N, or what d#794 asks for beyond a bit width: 16/bf16 for the unquantized weights, none/off/0 for the
+    # upstream weights (anthonywu). parse_args turns the words into None plus a note for PrequantizedResolution.
+    from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
+
+    word = value.strip().lower()
+    if word in ("none", "off", "0"):
+        return PrequantizedResolution.UPSTREAM
+    if word in ("16", "bf16"):
+        return PrequantizedResolution.BF16
+    try:
+        bits = int(word)
+    except ValueError:
+        bits = None
+    if bits not in ui_defaults.QUANTIZE_CHOICES:
+        choices = ", ".join(map(str, sorted(ui_defaults.QUANTIZE_CHOICES)))
+        raise argparse.ArgumentTypeError(
+            f"invalid choice: {value!r} (choose from {choices}, 16 or bf16, none, off or 0)"
+        )
+    return bits
+
+
 def lora_init_kwargs_from_args(args: argparse.Namespace) -> dict[str, t.Any]:
     return {
         "lora_paths": args.lora_paths,
@@ -124,6 +146,7 @@ class CommandLineParser(argparse.ArgumentParser):
         self.require_image_paths = False
         self.require_redux_image_paths = False
         self.default_model = None
+        self.quantize_from_cli = False
         self.add_argument("--verbose", "-v", action="store_true", default=False, help="Enable verbose (debug-level) logging.")
 
     def add_general_arguments(self) -> None:
@@ -165,7 +188,8 @@ class CommandLineParser(argparse.ArgumentParser):
         # the two can never drift apart again, and so values restored from a metadata
         # sidecar are checked by the same rule as values typed on the command line.
         self.add_argument("--base-model", type=str, required=False, metavar="MODEL", help="When using a third-party HuggingFace model or local path, explicitly name the built-in model it is based on (e.g. dev, schnell, qwen-image).")
-        self.add_argument("--quantize",  "-q", type=int, choices=ui_defaults.QUANTIZE_CHOICES, default=None, help=f"Quantize the model ({' or '.join(map(str, ui_defaults.QUANTIZE_CHOICES))}, Default is None)")
+        self.quantize_from_cli = True
+        self.add_argument("--quantize",  "-q", type=quantize_value, default=None, metavar="{3,4,5,6,8,16,bf16,none}", help="Quantization level: 3, 4, 5, 6 or 8 bits, 16 or bf16 for unquantized weights. A built-in model loads the mflux-community repo of that level. none (or off, 0) loads the upstream weights unquantized. Without -q, the level comes from the Mac's memory.")
 
     def add_compute_precision_arguments(self, help_text: str | None = None) -> None:
         default_help = "Run the inside of the attention and feed-forward layers in this precision; the residual stream, norms, text encoder and VAE keep the model's own. float16 helps most on GPUs with slow bfloat16 (Apple M1 and M2); the gain is small or zero on M4 and M5. The image changes slightly for the same seed. Default: off."
@@ -290,8 +314,14 @@ class CommandLineParser(argparse.ArgumentParser):
         self.add_argument("--pid-decode", action=argparse.BooleanOptionalAction, default=False, help="Decode with NVIDIA PiD's pixel-diffusion super-resolving decoder instead of the standard VAE. First run downloads two separate Hugging Face checkpoints (~8GB total); google/gemma-2-2b-it is gated and requires accepting its license + `hf auth login`.")
         self.add_argument("--pid-degrade-sigma", type=float, default=0.0, help="With --pid-decode, deliberately noise the latent to this flow-matching sigma before decoding (0.0-0.8). PiD's LQ gate was distilled on latents noised at sigma~U[0.0, 0.8]; a fully clean latent (the default, sigma=0.0) is the input it saw least during training, which can show up as over-textured detail invented on smooth areas like skin. Try 0.2 if you see that. Ignored without --pid-decode.")
 
+    def add_ssd_stream_arguments(self) -> None:
+        self.add_argument("--ssd-stream", action=argparse.BooleanOptionalAction, default=False, help="Keep only the layer that is running in memory and read each layer from the model's saved shards on the SSD just before it runs (and one layer ahead while it computes). Needs weight files that name each layer as the model does: an mflux-save folder or a mflux-community repo, or for Qwen-Image-2.1 also the original repo. Meant for Macs whose RAM is smaller than the model; see the README of the model.")
+
+    def add_stream_lora_arguments(self) -> None:
+        self.add_argument("--stream-lora", action=argparse.BooleanOptionalAction, default=False, help="With --ssd-stream, keep the first --lora file on the SSD as well and read each block's part of it just before the block runs. Takes one kohya-named LoRA file; see the MOSS-Image README.")
+
     def add_small_text_encoder_arguments(self, help_text: str | None = None) -> None:
-        self.add_argument("--small-text-encoder", action=argparse.BooleanOptionalAction, default=False, help=help_text or "[EXPERIMENTAL] Replace klein-4B's Qwen3-4B text encoder with Qwen3-0.6B + the AiArtLab/qwen3-0.6b-4b-adapter (FLUX.2-klein-4B / klein-base-4B only). Needs 1-6 GB less memory for weights depending on -q and downloads ~2.4 GB instead of ~8.0 GB; prompts are capped at 256 tokens and fine details can drift from the native encoder.")
+        self.add_argument("--small-text-encoder", action=argparse.BooleanOptionalAction, default=False, help=help_text or "[EXPERIMENTAL] Use a smaller text encoder. On FLUX.2-klein-4B / klein-base-4B: Qwen3-0.6B + the AiArtLab/qwen3-0.6b-4b-adapter in place of Qwen3-4B (needs 1-6 GB less memory for weights depending on -q, downloads ~2.4 GB instead of ~8.0 GB, prompts are capped at 256 tokens). On FLUX.2-klein-9B / klein-9b-kv / klein-base-9B: the pruned 5.1B encoder from SearchingMan/FLUX.2-klein-9B-Text-Encoder-Pruned-5.1B, downloads ~10.2 GB instead of ~16.4 GB. Fine details can drift from the native encoder.")
 
     def add_vae_full_precision_arguments(self, help: str | None = None) -> None:
         self.add_argument("--vae-full-precision", action=argparse.BooleanOptionalAction, default=False, help=help or "Decode each VAE block on the full image in fp32, as the earlier decode did, not in bf16 row strips. The decode needs more memory (8.6 GB at 1024x1024, compared with 1.6 GB).")
@@ -618,6 +648,11 @@ class CommandLineParser(argparse.ArgumentParser):
                 namespace.guidance = guidance_from_metadata
             if namespace.quantize is None:
                 namespace.quantize = prior_gen_metadata.get("quantize", None)
+                if namespace.quantize is None and "quantize" in prior_gen_metadata:
+                    # The recorded run was unquantized: replay it on the upstream weights, not the memory tier (#938)
+                    from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
+
+                    namespace.quantize = PrequantizedResolution.UPSTREAM
             seed_from_metadata = prior_gen_metadata.get("seed", None)
             if namespace.seed is None and seed_from_metadata is not None:
                 namespace.seed = [seed_from_metadata]
@@ -846,5 +881,11 @@ class CommandLineParser(argparse.ArgumentParser):
         from mflux.utils.generated_image import GeneratedImage
 
         GeneratedImage.model_path = namespace.model_path
+
+        # After the metadata block: a sidecar's quantize fills only a missing -q, and -q none stays none (#938)
+        if self.quantize_from_cli:
+            from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
+
+            namespace.quantize = PrequantizedResolution.from_cli(namespace.quantize)
 
         return namespace

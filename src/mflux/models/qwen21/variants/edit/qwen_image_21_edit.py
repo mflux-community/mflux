@@ -10,6 +10,7 @@ import numpy as np
 from mlx import nn
 from PIL import Image
 
+from mflux.callbacks.shutdown_state import ShutdownState
 from mflux.models.common.config import ModelConfig
 from mflux.models.common.config.config import Config
 from mflux.models.common.step_cache.step_cache import StepCache as StepReuse
@@ -205,6 +206,8 @@ class QwenImage21Edit(nn.Module):
         negative_step_cache = (
             StepCache(step_cache_threshold) if step_cache is not None and negative is not None else None
         )
+        # Encode the references and the negative prompt before the loop, not inside step 1's peak (#1003).
+        mx.eval([a for a in (condition_latents, negative[0] if negative else None) if a is not None])
         ctx = self.callbacks.start(seed=seed, prompt=prompt, config=config)
         ctx.before_loop(latents)
         with self.transformer.inference_projections():
@@ -288,7 +291,8 @@ class QwenImage21Edit(nn.Module):
         # run's mask and rewritten prompt: both are deterministic per source.
         verification = self._verify_output(original_prompt, source, image.image)
         retries = 0
-        while not verification.get("verified") and retries < verify_retries:
+        # A pending stop keeps the image already made instead of starting a retry that would stop.
+        while not verification.get("verified") and retries < verify_retries and not ShutdownState.is_requested():
             retries += 1
             logger.info("verify failed (%s); retry %d/%d", verification, retries, verify_retries)
             retry_image = self.generate_image(

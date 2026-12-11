@@ -200,6 +200,14 @@ def test_capabilities_types_stay_in_the_wire_vocabulary(caps):
 
 
 @pytest.mark.fast
+def test_quantize_still_publishes_its_choices(caps):
+    # -q takes words since #938, so the choices come from the converter, not argparse
+    command = next(c for c in caps["commands"] if c["command"] == "mflux-generate")
+    option = next(o for o in command["options"] if o["flag"] == "--quantize")
+    assert option["choices"] == ["3", "4", "5", "6", "8", "16", "bf16", "none"]
+
+
+@pytest.mark.fast
 def test_jsonable_preserves_mappings():
     # A dict default must stay a JSON object, not become a Python repr string.
     from pathlib import Path
