@@ -33,11 +33,17 @@ class Ideogram46ReferenceImages:
     @staticmethod
     def auto_output_size(size: tuple[int, int]) -> tuple[int, int]:
         # The size an edit is generated at when it follows the first reference: the 32-pixel grid of the reference
-        # tokens. When that breaks an output limit (272 x 1632 becomes 256 x 1632, over 6:1), the 16-pixel output grid.
+        # tokens. When that breaks an output limit (272 x 1632 becomes 256 x 1632, over 6:1), the 16-pixel output grid,
+        # and when only the rounding put a reference of at most 6:1 over the aspect limit, the long side cut to that
+        # limit (271 x 1626 becomes 256 x 1616, then 256 x 1536). A reference over 6:1 itself is left to be rejected.
         snapped = Ideogram46ReferenceImages.snap_size(size)
         step = Ideogram46LatentCreator.DIMENSION_STEP
+        ratio = Ideogram46LatentCreator.MAX_ASPECT_RATIO
         scale = min(1.0, (Ideogram46LatentCreator.MAX_PIXELS / float(size[0] * size[1])) ** 0.5)
-        fine = (int(size[0] * scale) // step * step, int(size[1] * scale) // step * step)
+        width, height = int(size[0] * scale) // step * step, int(size[1] * scale) // step * step
+        fine = (width, height)
+        if max(size) <= ratio * min(size):
+            fine = (min(width, ratio * height), min(height, ratio * width))
         for width, height in (snapped, fine):
             try:
                 Ideogram46LatentCreator.validate_dimensions(width=width, height=height)

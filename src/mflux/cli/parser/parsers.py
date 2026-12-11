@@ -547,10 +547,15 @@ class CommandLineParser(argparse.ArgumentParser):
             # negative prompt dropped, which on a CFG model is a different image entirely.
             if hasattr(namespace, "negative_prompt") and not self._option_was_provided("--negative-prompt"):
                 namespace.negative_prompt = prior_gen_metadata.get("negative_prompt") or namespace.negative_prompt
-            if hasattr(namespace, "height") and not self._option_was_provided("--height"):
+            # An edit that followed its reference records the final size, which may be on no grid. Its replay keeps
+            # "auto" in the namespace, so it follows the reference again and a caller can still set a size.
+            followed_reference = self.supports_dimension_scale_factor and prior_gen_metadata.get("auto_size") is True
+            if hasattr(namespace, "height") and not self._option_was_provided("--height") and not followed_reference:
                 namespace.height = prior_gen_metadata.get("height") or namespace.height
-            if hasattr(namespace, "width") and not self._option_was_provided("--width"):
+            if hasattr(namespace, "width") and not self._option_was_provided("--width") and not followed_reference:
                 namespace.width = prior_gen_metadata.get("width") or namespace.width
+            if hasattr(namespace, "no_snapback") and prior_gen_metadata.get("snapback") is False:
+                namespace.no_snapback = True
             for parameter in ("use_kv_cache", "output_resolution", "bake_lora"):
                 option = parameter.replace("_", "-")
                 if (

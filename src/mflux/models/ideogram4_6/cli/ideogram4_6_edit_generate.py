@@ -1,4 +1,3 @@
-import json
 from argparse import Namespace
 from pathlib import Path
 
@@ -99,28 +98,13 @@ class Ideogram46EditCommand:
             num_inference_steps=args.steps,
             width=width,
             height=height,
-            snapback=Ideogram46EditCommand._snapback(args),
+            snapback=not args.no_snapback,
         )
 
     @staticmethod
-    def _sidecar(args: Namespace) -> dict:
-        path = getattr(args, "config_from_metadata", None)
-        return json.loads(Path(path).read_text()) if path else {}
-
-    @staticmethod
-    def _snapback(args: Namespace) -> bool:
-        # --no-snapback wins; otherwise a sidecar repeats its own choice, and the default is on.
-        if args.no_snapback:
-            return False
-        return bool(Ideogram46EditCommand._sidecar(args).get("snapback", True))
-
-    @staticmethod
     def _explicit_size(args: Namespace, image_path: Path) -> tuple[int | None, int | None]:
-        # (None, None) means: come back at the size of the first reference. That is the default, "auto" or "1x" for
-        # both, and a sidecar of an edit that was sized that way (it records the final size, which may be on no grid).
-        typed = CommandLineParser._option_was_provided("--width", "--height")
-        if not typed and Ideogram46EditCommand._sidecar(args).get("auto_size"):
-            return None, None
+        # (None, None) means: come back at the size of the first reference. That is "auto" or "1x" for both, which is
+        # the default and what the parser keeps for a sidecar of an edit that was sized that way.
         if all(isinstance(value, ScaleFactor) and value.value == 1 for value in (args.width, args.height)):
             return None, None
         return DimensionResolver.resolve(width=args.width, height=args.height, reference_image_path=image_path)

@@ -62,9 +62,9 @@ mflux-generate-ideogram4.6-edit \
   --seed 7
 ```
 
-- **Size.** Without `--width` and `--height` the result has the size of the first reference. To choose another size, pass both; each also takes a scale factor of the first reference (`--width 2x --height 2x`). The size limits above apply, so a reference smaller than 256 pixels on a side needs an explicit size.
+- **Size.** Without `--width` and `--height` the result has the size of the first reference. To choose another size, pass both; each also takes a scale factor of the first reference (`--width 2x --height 2x`). Without them, the size limits above apply to the size the model generates at, not to the result: a reference over 4096 × 4096 pixels is scaled down to that, the size is rounded down to multiples of 32 (multiples of 16 when 32 would break a limit), and the image is then resized to the reference size. A 257 × 257 reference is generated at 256 × 256 and comes back at 257 × 257. A reference smaller than 256 pixels on a side, or with an aspect ratio over 6:1, needs an explicit size.
 - **References.** Each reference is resized to multiples of 32 (at most 4096 × 4096 pixels). One token is 32 × 32 pixels, and all references together may use at most 20480 tokens, which is about 20 images of 1024 × 1024.
-- **Snapback.** When the result has the size of the first reference, mflux copies back the pixels of the reference that the edit did not change, so untouched areas stay exactly as they were. `--no-snapback` returns the model output as it is. Snapback does not run when the output size differs from the reference.
+- **Snapback.** When the result has the size of the first reference, mflux restores the reference where the edit did not change it. A pixel counts as changed when the blurred difference between the result and the reference is 15 or more (of 255). Around the changed areas the result fades into the reference over 60 pixels, so only pixels further than that from any change are exactly the reference; nearer ones are a blend. `--no-snapback` returns the model output as it is. Snapback does not run when the output size differs from the reference.
 - **Metadata.** The sidecar records whether the edit followed the reference size and whether snapback was asked for, and `--config-from-metadata` repeats both.
 
 The command checks the sizes and the reference token budget before it loads any weights.
@@ -114,6 +114,7 @@ The two Ideogram 4.6 commands load a saved model from any directory. `mflux-chec
 - The VAE decodes the full image at full precision. `--vae-tiling` does not change the decode; in the edit command it still tiles the encode of the reference images.
 - Both commands accept `--model ideogram-4.6-dev` (default; aliases `ideogram4.6-dev`, `ideogram-4.6`, `ideogram4.6`). The Ideogram 4 names belong to `mflux-generate-ideogram4`.
 - The VAE is the FLUX.2 VAE.
+- The model keeps the text features in `model.prompt_cache`, one entry per distinct prompt (about 0.2 MB per prompt token). A long-lived Python process that runs many prompts can empty it with `model.prompt_cache.clear()`.
 - Results depend on the MLX version: the same seed gave a different picture on MLX 0.32.0 and on 0.32.5.
 - Slow golden tests run at 512×512 or smaller: `tests/image_generation/test_generate_image_ideogram4_6.py`.
 - The transformer, the weight layout and snapback come from the first MLX port by [@felix-ab](https://github.com/felix-ab) ([felix-ab/mflux@ideogram-4.6](https://github.com/felix-ab/mflux/tree/ideogram-4.6)).

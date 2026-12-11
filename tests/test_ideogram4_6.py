@@ -240,11 +240,28 @@ def test_a_very_thin_reference_stays_within_the_pixel_limit():
 @pytest.mark.fast
 @pytest.mark.parametrize(
     ("size", "expected"),
-    [((1000, 750), (992, 736)), ((1024, 1024), (1024, 1024)), ((272, 1632), (272, 1632)), ((8192, 8192), (4096, 4096))],
+    [
+        ((1000, 750), (992, 736)),
+        ((1024, 1024), (1024, 1024)),
+        ((257, 257), (256, 256)),
+        ((272, 1632), (272, 1632)),
+        ((271, 1626), (256, 1536)),
+        ((1626, 271), (1536, 256)),
+        ((8192, 8192), (4096, 4096)),
+    ],
 )
 def test_an_auto_sized_edit_runs_on_the_reference_grid_unless_that_breaks_an_output_limit(size, expected):
     # 272 x 1632 on the 32-pixel grid is 256 x 1632, over the 6:1 aspect limit; the 16-pixel grid keeps it valid.
+    # 271 x 1626 is over 6:1 on both grids (256 x 1600, 256 x 1616), so its long side is cut to 6:1.
     assert Ideogram46ReferenceImages.auto_output_size(size) == expected
+
+
+@pytest.mark.fast
+def test_an_auto_sized_edit_of_a_reference_over_the_aspect_limit_is_rejected():
+    # Only rounding is absorbed: 300 x 3000 is 10:1 itself and needs an explicit size.
+    with pytest.raises(ValueError, match="aspect ratio"):
+        Ideogram46ReferenceImages.generation_size([(300, 3000)], width=None, height=None)
+    assert Ideogram46ReferenceImages.generation_size([(300, 3000)], width=512, height=512) == (512, 512)
 
 
 @pytest.mark.fast
@@ -515,6 +532,30 @@ def test_a_sidecar_replays_the_auto_size_and_the_snapback_choice(monkeypatch, tm
     # A sidecar without the fields keeps its recorded size, and that size is checked.
     with pytest.raises(ValueError, match="multiple of 16"):
         replay({})
+
+
+@pytest.mark.fast
+def test_a_caller_can_change_the_size_and_snapback_of_a_replayed_sidecar(monkeypatch, tmp_path):
+    # A plugin parses the sidecar, changes args and then calls load (which validates again) and generate.
+    command = ideogram4_6_edit_generate.Ideogram46EditCommand
+    reference = _Support.reference(tmp_path, size=(1000, 750))
+    sidecar = tmp_path / "edit.json"
+    sidecar.write_text(json.dumps({"prompt": "x", "width": 1000, "height": 750, "auto_size": True, "snapback": False}))
+    calls = []
+
+    class _Recorder:
+        def generate_image(self, **kwargs):
+            calls.append(kwargs)
+
+    monkeypatch.setattr(sys, "argv", ["prog", "--image-paths", reference, "--config-from-metadata", str(sidecar)])
+    args = ideogram4_6_edit_generate.build_parser().parse_args()
+    assert args.no_snapback is True
+    args.width = args.height = 512
+    args.no_snapback = False
+    command.validate(args)
+    command.generate(_Recorder(), args, 1, "x")
+
+    assert (calls[0]["width"], calls[0]["height"], calls[0]["snapback"]) == (512, 512, True)
 
 
 @pytest.mark.fast
