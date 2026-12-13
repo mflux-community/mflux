@@ -124,8 +124,8 @@ for seed in args.seed:
 If you keep the model loaded, as a UI or a server does:
 
 - Register your callbacks once per loaded model; there is no unregister call.
-- Leave `CallbackManager.register_callbacks` to the command line. The memory saver it adds frees the text encoder before denoising, and the transformer too when a single-seed run uses `--low-ram` or `--pid-decode`, so the model cannot be reused for a new prompt after it. Without it the text encoder stays loaded while the image is made, so memory peaks higher than with the command.
-- The model caches up to 32 recent prompt embeddings in `model.prompt_cache` (least-recently-used eviction). A process that stays up can clear it at any time with `model.prompt_cache.clear()`, then `gc.collect()` and `mx.clear_cache()`.
+- Leave `CallbackManager.register_callbacks` to the command line. The memory saver it adds frees the text encoder before denoising (on every Z-Image `--prompt` run, and on single-seed runs for models without `prompt_cache`), and the transformer too when a single-seed run uses `--low-ram` or `--pid-decode`, so the model cannot encode a new prompt after it. Without it the text encoder stays loaded while the image is made, so memory peaks higher than with the command.
+- Z-Image caches up to 32 recent prompt embeddings in `model.prompt_cache` (least-recently-used eviction). A process that stays up can clear it at any time with `model.prompt_cache.clear()`, then `gc.collect()` and `mx.clear_cache()`.
 - Flags that only `register_callbacks` applies do nothing in this script: `--low-ram`, `--mlx-cache-limit-gb`, `--vae-tiling`, `--vae-tile-size`, `--stepwise-image-output-dir` and `--battery-percentage-stop-limit`.
 - A new `--model`, `-q`, `--compute-precision` or LoRA needs a new `load()`. Drop the old model and any of your objects that hold it first (`del model`, then `gc.collect()` and `mx.clear_cache()`), so two sets of weights are never in memory at once.
 - Handle one request at a time. The parser reads `sys.argv`, so set it to the request's flags before you call `parse_args()`.
@@ -202,11 +202,13 @@ mflux-generate-z-image-turbo \
 - `mflux-save` and `save_model()` refuse a model built with the flag.
 - The first run downloads about 3.6 GB instead of the 8.0 GB Qwen3-4B `text_encoder`.
 
-The encoder is smaller, but a CLI run does not need less memory: the CLI caches the prompt embeddings and frees the text encoder before denoising (including multi-seed runs), so denoising sets the peak. The saving shows when the encoder stays loaded, as in the Python API or a server. Test setup: Apple Silicon Mac, 64 GB, MLX 0.32.0, Z-Image-Turbo `-q 8` saved with `mflux-save`, 1024×1024, 9 steps.
+The encoder is smaller, but a CLI run with `--prompt` does not need less memory: the CLI caches the prompt embeddings and frees the text encoder before denoising (including multi-seed runs), so denoising sets the peak. The saving shows when the encoder stays loaded, as with `--prompt-file` across several seeds, the Python API or a server. Test setup: Apple Silicon Mac, 36 GB, MLX 0.32.0, Z-Image-Turbo `-q 8` saved with `mflux-save`, 1024×1024, 9 steps.
 
 | | Qwen3-4B | `--small-text-encoder` |
 |---|---|---|
-| Peak, CLI | 7.5 GB | 7.5 GB |
+| Peak, CLI, one image | 7.5 GB | 7.5 GB |
+| Peak, CLI, two seeds | 7.6 GB | 7.6 GB |
+| Peak, encoder kept loaded | 11.7 GB | 9.5 GB |
 | Weights loaded, bf16 / `-q 8` | 20.5 / 11.0 GB | 16.1 / 8.7 GB |
 | Download of the text encoder | 8.0 GB | 3.6 GB |
 
@@ -232,7 +234,7 @@ Before this change, `--low-ram` selected the tiled decode for Z-Image without a 
 
 ## Streaming from the SSD (`--ssd-stream`)
 
-The bf16 Z-Image Turbo model is 20.5 GB, more than the RAM of many Macs. With `mflux-generate-z-image-turbo --ssd-stream`, the 36 text-encoder layers and the 34 transformer blocks (2 noise refiner, 2 context refiner, 30 main) run one at a time from the SSD. See [SSD streaming](../common/README.md#ssd-streaming---ssd-stream) for how it works and how to check that a run does not write to the SSD.
+The bf16 Z-Image Turbo model is 20.5 GB, more than the RAM of many Macs. With `mflux-generate-z-image-turbo --ssd-stream`, the first 35 of the 36 text-encoder layers (the final layer's output is unused) and the 34 transformer blocks (2 noise refiner, 2 context refiner, 30 main) run one at a time from the SSD. See [SSD streaming](../common/README.md#ssd-streaming---ssd-stream) for how it works and how to check that a run does not write to the SSD.
 
 Get the files. The model must be a `mflux-community` repo (or an `mflux-save` folder), because the streamer reads the saved layers by name:
 
