@@ -61,6 +61,7 @@ class MetadataReader:
                     "model": "<mflux:model>",
                     "loras": "<mflux:loras>",
                     "generation_time": "<mflux:generationTime>",
+                    "generation_time_seconds": "<mflux:generationTimeSeconds>",
                 }
 
                 for key, start_tag in fields.items():

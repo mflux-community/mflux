@@ -18,10 +18,13 @@ import os
 import tempfile
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
 from mflux.utils.metadata_builder import MetadataBuilder
 from mflux.utils.metadata_reader import MetadataReader
+
+pytestmark = pytest.mark.fast
 
 
 def _make_png_with_metadata(metadata: dict) -> Path:
@@ -101,5 +104,17 @@ def test_read_xmp_roundtrip_pins_each_field_value():
         assert xmp["guidance"] == "3.5"
         assert xmp["model"] == "dev"
         assert xmp["generation_time"] == "12.34"
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def test_read_xmp_roundtrip_reads_current_generation_time_seconds():
+    """Current images write generation_time_seconds; the reader must return it."""
+    metadata = {"prompt": "a lake", "model": "dev", "seed": 1, "generation_time_seconds": 7.5}
+    path = _make_png_with_metadata(metadata)
+    try:
+        xmp = MetadataReader.read_xmp_metadata(path)
+        assert xmp is not None
+        assert xmp["generation_time_seconds"] == "7.5"
     finally:
         path.unlink(missing_ok=True)
