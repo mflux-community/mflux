@@ -1,6 +1,19 @@
 import xml.etree.ElementTree as ET
 
+import pytest
+
 from mflux.utils.metadata_builder import MetadataBuilder
+
+pytestmark = pytest.mark.fast
+
+_NS = {
+    "x": "adobe:ns:meta/",
+    "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+    "dc": "http://purl.org/dc/elements/1.1/",
+    "xmp": "http://ns.adobe.com/xap/1.0/",
+    "mflux": "http://ns.mflux.ai/1.0/",
+}
+_DESC_LI = "x:xmpmeta/rdf:RDF/rdf:Description/dc:description/rdf:Alt/rdf:li"
 
 
 def test_build_xmp_packet_escapes_user_controlled_fields():
@@ -48,16 +61,12 @@ def test_build_xmp_packet_escapes_user_controlled_fields():
     # 2) The hostile characters must survive the escape/parse round-trip back
     #    to their original values (escaped only in the raw bytes, decoded by
     #    the XML parser).
-    texts = {el.tag.split("}")[-1]: (el.text or "") for el in tree.iter()}
-
-    # dc:description/rdf:li carries the prompt; <mflux:model>, <mflux:loras>,
-    # and <xmp:CreatorTool> carry the other user fields.
-    li_texts = [el.text or "" for el in tree.iter() if el.tag.endswith("}li")]
-    assert 'a dragon & a "knight" <in> the mist' in li_texts
-
-    assert texts["model"] == "acme/flux <dev> & co"
-    assert texts["loras"] == "Studio & Ghibli <v2>.safetensors:0.8"
-    assert texts["CreatorTool"] == "MFLUX 1.2 <beta> & rc"
+    # Look each value up at its exact namespace-qualified path.
+    desc = "x:xmpmeta/rdf:RDF/rdf:Description"
+    assert tree.findtext(f"{_DESC_LI}", namespaces=_NS) == 'a dragon & a "knight" <in> the mist'
+    assert tree.findtext(f"{desc}/mflux:model", namespaces=_NS) == "acme/flux <dev> & co"
+    assert tree.findtext(f"{desc}/mflux:loras", namespaces=_NS) == "Studio & Ghibli <v2>.safetensors:0.8"
+    assert tree.findtext(f"{desc}/xmp:CreatorTool", namespaces=_NS) == "MFLUX 1.2 <beta> & rc"
 
 
 def test_build_xmp_packet_does_not_corrupt_safe_fields():
@@ -86,12 +95,10 @@ def test_build_xmp_packet_does_not_corrupt_safe_fields():
         'xmlns:mflux="http://ns.mflux.ai/1.0/">' + xmp[start:end] + "</root>"
     )
     tree = ET.fromstring(wrapped)
-    texts = {el.tag.split("}")[-1]: (el.text or "") for el in tree.iter()}
-
-    li_texts = [el.text or "" for el in tree.iter() if el.tag.endswith("}li")]
-    assert "a cat" in li_texts
-    assert texts["model"] == "dev"
-    assert texts["loras"] == "portrait.safetensors:1.0"
+    desc = "x:xmpmeta/rdf:RDF/rdf:Description"
+    assert tree.findtext(f"{_DESC_LI}", namespaces=_NS) == "a cat"
+    assert tree.findtext(f"{desc}/mflux:model", namespaces=_NS) == "dev"
+    assert tree.findtext(f"{desc}/mflux:loras", namespaces=_NS) == "portrait.safetensors:1.0"
 
     # No stray entity text leaked into the raw packet for a safe prompt: the
     # ampersand entity must be absent because none of the safe values use '&'.
