@@ -3,6 +3,7 @@ import sys
 from argparse import Namespace
 from pathlib import Path
 
+from mflux.callbacks.shutdown_state import ShutdownState
 from mflux.utils.exceptions import PromptFileReadError
 
 logger = logging.getLogger(__name__)
@@ -11,10 +12,15 @@ logger = logging.getLogger(__name__)
 class PromptUtil:
     @staticmethod
     def read_prompt(args: Namespace) -> str:
+        # Seed loops read the prompt first: a stop that arrived during the previous seed's
+        # decode or save ends here, before the next seed's encoding.
+        ShutdownState.raise_if_requested()
         # Handle stdin input when prompt is "-"
         if args.prompt == "-":
             try:
-                content = sys.stdin.read().strip()
+                # Most CLIs read the prompt after the model loads, so SIGTERM is already armed.
+                with ShutdownState.interruptible():
+                    content = sys.stdin.read().strip()
                 if not content:
                     raise PromptFileReadError("No prompt provided via stdin")
                 logger.info("Using prompt from stdin")

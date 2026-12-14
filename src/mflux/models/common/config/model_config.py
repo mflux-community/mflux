@@ -32,6 +32,7 @@ class ModelConfig:
         supports_kv_cache: bool = False,
         mflux_repo_stem: str | None = None,
         mflux_repo_missing: tuple[str, ...] = (),
+        max_auto_q: dict[int, int] | None = None,
     ):
         self.aliases = aliases
         self.model_name = model_name
@@ -56,6 +57,8 @@ class ModelConfig:
         # mflux-community/<stem>-mflux-q<N>, loaded with -q N (#938); levels the org has no repo for
         self.mflux_repo_stem = mflux_repo_stem
         self.mflux_repo_missing = mflux_repo_missing
+        # The highest level the no -q path picks on a Mac with at most this much memory, {GB: level} (d#794)
+        self.max_auto_q = max_auto_q
 
     @staticmethod
     @lru_cache
@@ -161,6 +164,16 @@ class ModelConfig:
     @lru_cache
     def sensenova_u15() -> "ModelConfig":
         return AVAILABLE_MODELS["sensenova-u1.5"]
+
+    @staticmethod
+    @lru_cache
+    def dreamlite() -> "ModelConfig":
+        return AVAILABLE_MODELS["dreamlite"]
+
+    @staticmethod
+    @lru_cache
+    def dreamlite_mobile() -> "ModelConfig":
+        return AVAILABLE_MODELS["dreamlite-mobile"]
 
     @staticmethod
     @lru_cache
@@ -643,6 +656,30 @@ AVAILABLE_MODELS = {
         supports_guidance=True,
         requires_sigma_shift=False,
     ),
+    "dreamlite": ModelConfig(
+        priority=43,
+        aliases=["dreamlite", "dreamlite-base"],
+        model_name="carlofkl/DreamLite-base",
+        base_model=None,
+        controlnet_model=None,
+        custom_transformer_model=None,
+        num_train_steps=1000,
+        max_sequence_length=None,
+        supports_guidance=True,
+        requires_sigma_shift=False,
+    ),
+    "dreamlite-mobile": ModelConfig(
+        priority=44,
+        aliases=["dreamlite-mobile"],
+        model_name="carlofkl/DreamLite-mobile",
+        base_model=None,
+        controlnet_model=None,
+        custom_transformer_model=None,
+        num_train_steps=1000,
+        max_sequence_length=None,
+        supports_guidance=False,
+        requires_sigma_shift=False,
+    ),
     "flux2-klein-9b": ModelConfig(
         priority=12,
         aliases=["flux2-klein-9b", "flux2-klein-9B", "klein-9b", "klein-9B"],
@@ -771,6 +808,8 @@ AVAILABLE_MODELS = {
         sigma_max_seq_len=8192,
         sigma_shift_terminal=0.02,
         mflux_repo_stem="qwen-image-2512",
+        # 20B transformer and 7B text encoder: q3 on a 16 GB Mac (d#794)
+        max_auto_q={16: 3},
     ),
     "qwen-image-edit": ModelConfig(
         priority=16,
@@ -792,6 +831,8 @@ AVAILABLE_MODELS = {
         sigma_max_seq_len=8192,
         sigma_shift_terminal=0.02,
         mflux_repo_stem="qwen-image-edit-2509",
+        # 20B transformer and 7B text encoder: q3 on a 16 GB Mac (d#794)
+        max_auto_q={16: 3},
     ),
     "qwen-image-edit-2511": ModelConfig(
         # Same schedule as 2509. Its transformer config sets zero_cond_t: the reference-image tokens are
@@ -811,6 +852,8 @@ AVAILABLE_MODELS = {
         sigma_max_seq_len=8192,
         sigma_shift_terminal=0.02,
         mflux_repo_stem="qwen-image-edit-2511",
+        # 20B transformer and 7B text encoder: q3 on a 16 GB Mac (d#794)
+        max_auto_q={16: 3},
     ),
     "fibo": ModelConfig(
         priority=17,
