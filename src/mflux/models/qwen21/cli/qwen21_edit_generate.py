@@ -3,6 +3,7 @@ import math
 from pathlib import Path
 
 from mflux.callbacks.callback_manager import CallbackManager
+from mflux.cli.graceful_shutdown import GracefulShutdown
 from mflux.cli.parser.parsers import CommandLineParser, lora_init_kwargs_from_args
 from mflux.models.common.compute_precision import ComputePrecision
 from mflux.models.common.resolution.config_resolution import ConfigResolution
@@ -152,6 +153,7 @@ def validate_edit_args(parser: CommandLineParser, args, paths: list) -> None:
         parser.error(f"{', '.join(vision_chat)} need the native Qwen3-VL text encoder; remove --small-text-encoder.")
 
 
+@GracefulShutdown.cli_entrypoint
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()

@@ -1,6 +1,7 @@
 from argparse import Namespace
 
 from mflux.callbacks.callback_manager import CallbackManager
+from mflux.cli.graceful_shutdown import GracefulShutdown
 from mflux.cli.parser.parsers import CommandLineParser, lora_init_kwargs_from_args
 from mflux.models.common.config.model_config import AVAILABLE_MODELS, ModelConfig
 from mflux.models.common.resolution.config_resolution import ConfigResolution
@@ -39,6 +40,7 @@ def build_parser() -> CommandLineParser:
     parser.add_image_generator_arguments(supports_metadata_config=True)
     parser.add_step_cache_arguments()
     parser.add_ssd_stream_arguments()
+    parser.add_stream_lora_arguments()
     parser.add_argument("--uncond-skip-layers", type=int, nargs="*", default=None, metavar="LAYER", help=f"Zero-based transformer layers that the negative CFG branch skips. Pass the flag with no values to skip no layer. Default: {' '.join(map(str, DEFAULT_UNCOND_SKIP_LAYERS))}.")  # fmt: off
     parser.add_output_arguments()
     parser.set_defaults(guidance=DEFAULT_GUIDANCE)
@@ -81,6 +83,7 @@ class MOSSImageCommand:
             quantize=args.quantize,
             model_path=args.model_path,
             ssd_stream=args.ssd_stream,
+            stream_lora=args.stream_lora,
             **lora_init_kwargs_from_args(args),
         )
 
@@ -109,6 +112,7 @@ class MOSSImageCommand:
         return DEFAULT_GUIDANCE if args.guidance is None else args.guidance
 
 
+@GracefulShutdown.cli_entrypoint
 def main():
     # 0. Parse command line arguments
     parser = build_parser()

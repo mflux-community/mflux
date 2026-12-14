@@ -61,6 +61,7 @@ _CONVERTER_WIRE_TYPES = {
     _parsers.positive_fraction: "float",
     _parsers.vae_tile_size: "int",
     _parsers.int_or_special_value: "int-or-scale",
+    _parsers.quantize_value: "str",  # 3-8 bits, 16/bf16 or none/off/0 (#938)
     Path: "path",
 }
 
@@ -116,6 +117,9 @@ def _describe_option(action: argparse.Action, ignored: dict, conditional: dict, 
         record["aliases"] = [o for o in action.option_strings if o != flag]
     if action.choices is not None:
         record["choices"] = sorted(str(c) for c in action.choices)
+    elif action.type is _parsers.quantize_value:
+        # -q takes words too since #938, so argparse has no choices to publish
+        record["choices"] = [*map(str, sorted(_parsers.ui_defaults.QUANTIZE_CHOICES)), "16", "bf16", "none"]
     if action.required:
         record["required"] = True
     if action.nargs not in (None, 0):
