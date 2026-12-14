@@ -86,15 +86,19 @@ class ZImageTrainingAdapter(TrainingAdapter):
         image_paths: list[Path | str] | None = None,
     ):
         # Show samples without the training adapter, matching inference behavior.
-        with self._assistant_disabled():
-            return self._z.generate_image(
-                seed=seed,
-                prompt=prompt,
-                num_inference_steps=steps,
-                height=height,
-                width=width,
-                guidance=self._guidance,
-            )
+        try:
+            with self._assistant_disabled():
+                return self._z.generate_image(
+                    seed=seed,
+                    prompt=prompt,
+                    num_inference_steps=steps,
+                    height=height,
+                    width=width,
+                    guidance=self._guidance,
+                )
+        finally:
+            # Preview embeddings must not join the optimized parameter tree.
+            self._z.prompt_cache.clear()
 
     def save_lora_adapter(self, *, path: Path, training_spec: TrainingSpec) -> None:  # noqa: ARG002
         # Save in a Z-image-compatible namespace so it loads via ZImageLoRAMapping.
