@@ -187,7 +187,7 @@ class TestStoredQuantizationWithRequestedQuantize:
             meta_data=MetaData(quantization_level=None),
         )
         model = _TinyDenseAll64()
-        bits = WeightApplier.apply_and_quantize(weights, {"transformer": model}, 4, _Definition)
+        WeightApplier.apply_and_quantize(weights, {"transformer": model}, 4, _Definition)
 
         assert isinstance(model.blocks[0], nn.QuantizedLinear)
         assert model.blocks[0].bits == 4  # requested, not stored
