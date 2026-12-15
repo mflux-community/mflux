@@ -99,6 +99,7 @@ class TestZImageFusedQkNormRope:
         monkeypatch.setattr(qwen21_fused_kernels, "_fused_qk_norm_rope_unavailable", False)
         monkeypatch.setattr(qwen21_fused_kernels, "_fused_qk_norm_rope_unavailable_eps", set())
         monkeypatch.setattr(qwen21_fused_kernels, "_fused_qk_norm_rope_kernels", {})
+        monkeypatch.setattr(qwen21_fused_kernels, "_fused_qk_norm_rope_kernel", None)
         real = mx.fast.metal_kernel
 
         def failing_for_eps(**kwargs):
