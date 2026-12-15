@@ -18,22 +18,25 @@ but left out of the medians. An exclusive lock file stops two benchmarks from ru
 
 Example:
     uv run python scripts/benchmarks/ab_benchmark.py \\
-        --arm "stock=mflux-generate-z-image-turbo --model z-image-turbo -q 8 --steps 8 --seed 1 --output {image}" \\
-        --arm "lowram=mflux-generate-z-image-turbo --model z-image-turbo -q 8 --steps 8 --seed 1 --low-ram --output {image}" \\
+        --arm "stock=mflux-generate-z-image-turbo --model z-image-turbo -q 8 --steps 8 --seed 1 --metadata --output {image}" \\
+        --arm "lowram=mflux-generate-z-image-turbo --model z-image-turbo -q 8 --steps 8 --seed 1 --low-ram --metadata --output {image}" \\
         --case "fox=--prompt 'a red fox in the snow'" --case "city=--prompt 'a neon street market in the rain'" \\
         --reps 3 --out-dir /tmp/ab
 
-{image} is replaced by the output path. The text of a --case is added to the end of every arm. The first --arm is
+{image} is replaced by the output path. Each run gets its own folder under --out-dir, and an old folder of the same
+name is removed first. Add --metadata to the command, because gen_s comes from the metadata file. The text of a --case is added to the end of every arm. The first --arm is
 the baseline: a ratio above 1 means that an arm is faster than the baseline.
 """
 
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import statistics
 import subprocess
@@ -46,6 +49,7 @@ from pathlib import Path
 DEFAULT_LOCK = Path.home() / ".cache" / "mflux" / "benchmark.lock"
 PROGRESS = re.compile(rb"(\d+)/(\d+) \[")
 FREE_PERCENT = re.compile(r"free percentage:\s*(\d+)%")
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 SWAP_USED = re.compile(r"used\s*=\s*([\d.]+)([MGK])")
 
 
@@ -93,6 +97,19 @@ def parse_progress(buffer: bytes) -> tuple[list[tuple[int, int]], bytes]:
     return steps, rest
 
 
+def pick_bar(bars: dict[int, dict[int, float]]) -> dict[int, float]:
+    """Pick the denoising bar from the marks of every progress bar, keyed by the total of the bar.
+
+    A run can print other bars first, such as a download or a weight load. The denoising bar is the one with the most
+    steps seen. A bar with the same count that started later wins, because the denoising loop runs after the loads.
+    """
+    best: dict[int, float] = {}
+    for marks in bars.values():
+        if len(marks) >= len(best):
+            best = marks
+    return best
+
+
 def step_times(marks: dict[int, float]) -> tuple[float | None, float | None]:
     """From the time at which the bar first showed n steps done, return (first step, median of the other steps)."""
     if 0 not in marks or 1 not in marks or marks[1] <= marks[0]:
@@ -125,8 +142,15 @@ class Row:
 
 
 def summarise(rows: list[Row], arms: list[str], discard_swap_mb: float) -> dict:
-    """Medians for each arm and the ratio against the first arm. Failed and swap-grown runs are left out."""
+    """Medians for each arm and the ratio against the first arm.
+
+    Failed and swap-grown runs are left out. A case is left out for every arm when one arm has no usable run in it.
+    Without this rule, an arm that lost its heavy runs would get its median from the light cases only.
+    """
     usable = [r for r in rows if r.ok and r.swap_grew_mb <= discard_swap_mb]
+    cases = sorted({r.case for r in rows})
+    cases_used = [c for c in cases if all(any(r.arm == a and r.case == c for r in usable) for a in arms)]
+    usable = [r for r in usable if r.case in cases_used]
     metrics = ("wall_s", "gen_s", "first_step_s", "steady_step_s")
     medians = {
         arm: {m: median([getattr(r, m) for r in usable if r.arm == arm and getattr(r, m) is not None]) for m in metrics}
@@ -139,45 +163,51 @@ def summarise(rows: list[Row], arms: list[str], discard_swap_mb: float) -> dict:
             m: (base[m] / medians[arm][m] if base[m] and medians[arm][m] else None) for m in metrics
         }  # fmt: skip
     counts = {arm: sum(1 for r in usable if r.arm == arm) for arm in arms}
-    return {"medians": medians, "ratios_vs_first_arm": ratios, "runs_used": counts}
+    return {
+        "medians": medians,
+        "ratios_vs_first_arm": ratios,
+        "runs_used": counts,
+        "cases_used": cases_used,
+        "cases_left_out": [c for c in cases if c not in cases_used],
+    }
 
 
 # --- Lock -------------------------------------------------------------------------------------------------------
 
 
 class BenchLock:
-    """A cooperative lock file. It stops two benchmarks from timing on the same Mac at once. A dead holder is removed."""
+    """An exclusive lock on a file. It stops two benchmarks from timing on the same Mac at once.
+
+    The lock is flock(2). The kernel gives it up when the holder process ends, so a dead holder needs no clean-up
+    and two waiters cannot both take over. The file stays on disk. Its text shows who holds the lock.
+    """
 
     def __init__(self, path: Path, wait_s: float = 3600, poll_s: float = 5.0):
         self.path, self.wait_s, self.poll_s, self.fd = path, wait_s, poll_s, None
 
-    def _holder_alive(self) -> bool:
-        try:
-            os.kill(int(json.loads(self.path.read_text())["pid"]), 0)
-            return True
-        except (OSError, ValueError, KeyError):
-            return False
-
     def __enter__(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         deadline = time.time() + self.wait_s
+        fd = os.open(self.path, os.O_CREAT | os.O_RDWR, 0o644)
         while True:
             try:
-                self.fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(self.fd, json.dumps({"pid": os.getpid(), "at": time.time()}).encode())
-                return self
-            except FileExistsError:
-                if not self._holder_alive():
-                    self.path.unlink(missing_ok=True)
-                    continue
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
                 if time.time() > deadline:
-                    raise TimeoutError(f"{self.path} is held by another benchmark: {self.path.read_text()}")
+                    holder = self.path.read_text()
+                    os.close(fd)
+                    raise TimeoutError(f"{self.path} is held by another benchmark: {holder}") from None
                 time.sleep(self.poll_s)
+        os.ftruncate(fd, 0)
+        os.write(fd, json.dumps({"pid": os.getpid(), "at": time.time()}).encode())
+        self.fd = fd
+        return self
 
     def __exit__(self, *exc):
         if self.fd is not None:
-            os.close(self.fd)
-        self.path.unlink(missing_ok=True)
+            os.close(self.fd)  # closing the file gives up the lock
+            self.fd = None
         return False
 
 
@@ -191,12 +221,14 @@ class Guard:
     swap_before: float
     poll_s: float = 1.0
     killed: str | None = field(default=None)
+    peak_swap_grew_mb: float = 0.0
 
     def check(self) -> str | None:
         free = free_percent()
         if free is not None and free < self.min_free_percent:
             return f"free memory {free}% is below {self.min_free_percent}%"
         grown = swap_mb() - self.swap_before
+        self.peak_swap_grew_mb = max(self.peak_swap_grew_mb, grown)
         if grown > self.swap_limit_mb:
             return f"swap grew {grown:.0f} MB, over {self.swap_limit_mb:.0f} MB"
         return None
@@ -204,7 +236,7 @@ class Guard:
 
 def run_once(command: list[str], image: Path, guard: Guard) -> tuple[Row, str]:
     """Run one command in its own process group. Return a partly filled Row and the tail of stderr."""
-    marks: dict[int, float] = {}
+    bars: dict[int, dict[int, float]] = {}  # the total of a bar -> {steps done: time}
     tail = bytearray()
     start = time.perf_counter()
     proc = subprocess.Popen(
@@ -218,11 +250,11 @@ def run_once(command: list[str], image: Path, guard: Guard) -> tuple[Row, str]:
             tail.extend(chunk)
             del tail[:-4000]
             steps, buffer = parse_progress(buffer + chunk)
-            for n, _ in steps:
-                marks.setdefault(n, now)
+            for n, total in steps:
+                bars.setdefault(total, {}).setdefault(n, now)
             # Stamp a frame when its progress fields arrive. Do not wait for the next delimiter.
             for found in PROGRESS.finditer(buffer):
-                marks.setdefault(int(found.group(1)), now)
+                bars.setdefault(int(found.group(2)), {}).setdefault(int(found.group(1)), now)
 
     reader = threading.Thread(target=read_stderr, daemon=True)
     reader.start()
@@ -252,10 +284,11 @@ def run_once(command: list[str], image: Path, guard: Guard) -> tuple[Row, str]:
         raise
     reader.join(timeout=5)
     wall = time.perf_counter() - start
-    first, steady = step_times(marks)
+    first, steady = step_times(pick_bar(bars))
     row = Row(
         "", "", 0, proc.returncode == 0 and killed is None, wall, None, first, steady, killed=killed, image=str(image)
     )
+    row.swap_grew_mb = guard.peak_swap_grew_mb
     return row, tail.decode(errors="replace")
 
 
@@ -301,6 +334,11 @@ def report(rows: list[Row], arms: list[str], summary: dict, psnrs: dict, discard
             f"| {r.arm} | {r.case} | {r.rep} | {fmt(r.wall_s, 1)} | {fmt(r.gen_s)} | {fmt(r.first_step_s)} | {fmt(r.steady_step_s, 3)} | {r.swap_grew_mb:.0f} | {note} |"
         )  # fmt: skip
     lines += ["", f"Medians. Runs that failed or grew swap by more than {discard_swap_mb:.0f} MB are left out.", ""]
+    if summary["cases_left_out"]:
+        lines += [
+            f"Cases left out for every arm, because an arm has no usable run in them: {', '.join(summary['cases_left_out'])}.",
+            "",
+        ]
     lines += ["| arm | runs | wall s | gen s | first step s | steady step s |", "|---|---|---|---|---|---|"]
     for arm in arms:
         m = summary["medians"][arm]
@@ -331,6 +369,8 @@ def parse_named(items: list[str], what: str, allow_empty: bool = False) -> dict[
         name, sep, value = item.partition("=")
         if not sep or not name or not (value or allow_empty):
             raise SystemExit(f"{what} must look like NAME=VALUE, got {item!r}")
+        if not NAME.fullmatch(name):
+            raise SystemExit(f"{what} name {name!r} may use only letters, digits, '.', '_' and '-'")
         if name in named:
             raise SystemExit(f"{what} name {name!r} is used twice")
         named[name] = value
@@ -375,14 +415,20 @@ def main(argv: list[str] | None = None) -> int:
         for rep in range(args.reps):
             for case_index, (case, extra) in enumerate(cases.items()):
                 for arm in run_order(arms, rep, case_index):
-                    image = args.out_dir / f"{arm}_{case}_r{rep}.png"
+                    # One new folder for each run. The counter makes the name unique, and an old folder of the
+                    # same name from an earlier benchmark is removed, so no run reads an old image or sidecar.
+                    run_dir = args.out_dir / f"{len(rows):03d}_{arm}_{case}_r{rep}"
+                    shutil.rmtree(run_dir, ignore_errors=True)
+                    run_dir.mkdir(parents=True)
+                    image = run_dir / "image.png"
                     command = [
                         tok.replace("{image}", str(image)) for tok in shlex.split(arm_commands[arm])
                     ] + shlex.split(extra)
                     before = swap_mb()
-                    row, tail = run_once(command, image, Guard(args.min_free_percent, args.swap_limit_mb, before))
+                    guard = Guard(args.min_free_percent, args.swap_limit_mb, before)
+                    row, tail = run_once(command, image, guard)
                     row.arm, row.case, row.rep = arm, case, rep
-                    row.swap_grew_mb = swap_mb() - before
+                    row.swap_grew_mb = max(guard.peak_swap_grew_mb, swap_mb() - before)
                     row.gen_s = read_generation_time(image)
                     if not row.ok:
                         row.note = tail[-600:]
@@ -400,11 +446,11 @@ def main(argv: list[str] | None = None) -> int:
     summary = summarise(rows, arms, args.discard_swap_mb)
     psnrs = {}
     if args.psnr:
+        first_image = {(r.arm, r.case): Path(r.image) for r in rows if r.rep == 0 and r.ok}
         for case in cases:
             for arm in arms[1:]:
-                psnrs[f"{case}, {arm} against {arms[0]}, rep 0"] = psnr(
-                    args.out_dir / f"{arms[0]}_{case}_r0.png", args.out_dir / f"{arm}_{case}_r0.png"
-                )
+                a, b = first_image.get((arms[0], case)), first_image.get((arm, case))
+                psnrs[f"{case}, {arm} against {arms[0]}, rep 0"] = psnr(a, b) if a and b else None
     (args.out_dir / "rows.json").write_text(json.dumps([r.__dict__ for r in rows], indent=1))
     text = report(rows, arms, summary, psnrs, args.discard_swap_mb)
     (args.out_dir / "report.md").write_text(text)

@@ -16,14 +16,23 @@ Run the command from the repository root:
 
 ```bash
 uv run python scripts/benchmarks/ab_benchmark.py \
-    --arm "stock=mflux-generate-z-image-turbo --model z-image-turbo -q 8 --steps 8 --seed 1 --output {image}" \
-    --arm "lowram=mflux-generate-z-image-turbo --model z-image-turbo -q 8 --steps 8 --seed 1 --low-ram --output {image}" \
+    --arm "stock=mflux-generate-z-image-turbo --model z-image-turbo -q 8 --steps 8 --seed 1 --metadata --output {image}" \
+    --arm "lowram=mflux-generate-z-image-turbo --model z-image-turbo -q 8 --steps 8 --seed 1 --low-ram --metadata --output {image}" \
     --case "fox=--prompt 'a red fox in the snow'" \
-    --reps 1 \
+    --reps 2 \
     --out-dir /tmp/ab
 ```
 
-The script prints one JSON line for each run. At the end it prints a report in Markdown.
+The script prints one JSON line for each run, with the prefix `[bench] `. At the end it prints a report in Markdown.
+
+Use `--reps 2` or more. The script changes the arm order between reps, so `--reps 1` gives no order balance. Add `--metadata` to each arm, because the `gen s` column comes from the metadata file.
+
+To compare a branch with `main`, check out each one in a git worktree. Run each arm with its own `PYTHONPATH` and Python:
+
+```bash
+--arm "main=env PYTHONPATH=/path/to/main-worktree/src /path/to/venv/bin/python -m mflux.models.z_image.cli.z_image_turbo_generate --model z-image-turbo -q 8 --steps 8 --seed 1 --metadata --output {image}" \
+--arm "branch=env PYTHONPATH=/path/to/branch-worktree/src /path/to/venv/bin/python -m mflux.models.z_image.cli.z_image_turbo_generate --model z-image-turbo -q 8 --steps 8 --seed 1 --metadata --output {image}"
+```
 
 ## Arguments
 
@@ -32,7 +41,7 @@ The script prints one JSON line for each run. At the end it prints a report in M
 | `--arm NAME=COMMAND` | required | One command line. It must contain `{image}`. Repeat for each arm. |
 | `--case NAME=EXTRA_ARGS` | one empty case | Arguments added to the end of every arm. Repeat for each case. |
 | `--reps N` | `3` | Number of times to run each arm and case. |
-| `--out-dir DIR` | required | Folder for the images, `rows.json`, and `report.md`. |
+| `--out-dir DIR` | required | Folder for the run folders, `rows.json`, and `report.md`. |
 | `--min-free-percent N` | `3` | Stop a run when free memory is below N percent. |
 | `--swap-limit-mb N` | `6000` | Stop a run when swap grows by more than N MB. |
 | `--discard-swap-mb N` | `64` | Keep a run in the table but leave it out of the medians when swap grows by more than N MB. |
@@ -45,7 +54,7 @@ The script prints one JSON line for each run. At the end it prints a report in M
 - The script replaces `{image}` with the output path. Every arm must pass it to the command, for example with `--output {image}`.
 - The first arm is the baseline.
 - A case adds its text to the end of every arm. Use cases for prompts or other inputs that do not change the arm.
-- Arms and cases are names. Use names without spaces.
+- Arms and cases are names. A name may use letters, digits, `.`, `_` and `-`. The script refuses other names.
 
 ## Read the output
 
@@ -59,7 +68,7 @@ Each run has these values:
 | `steady step s` | Median time of the other steps. |
 | `swap grew MB` | Growth of swap during the run. |
 
-The report shows the median of each arm. It also shows a ratio for each arm against the baseline. A ratio above 1 means that the arm is faster than the baseline.
+The report shows the median of each arm. A case counts only when every arm has a usable run in it. The report names each case that it leaves out. It also shows a ratio for each arm against the baseline. A ratio above 1 means that the arm is faster than the baseline.
 
 Step times come from the progress bar that mflux prints on stderr. A command with no progress bar gives no step times.
 
@@ -71,9 +80,11 @@ The script stops a run when memory use is too high. It kills the whole process g
 - Swap growth above `--swap-limit-mb`: the script kills the run.
 - Swap growth above `--discard-swap-mb`: the table keeps the run, and the medians leave it out.
 
+The `swap grew MB` column shows the largest growth that the script saw during the run. The script reads swap each second and once more at the end.
+
 A killed run gets `ok: false`. The script stops with exit code 1 when any run fails.
 
-The lock file stops a second benchmark from starting while one runs. If the holder process is no longer alive, the script takes over the lock. Otherwise it waits up to one hour.
+The lock file stops a second benchmark from starting while one runs. The script holds an exclusive `flock` on the file. The system gives up the lock when the holder process ends, so a dead holder never blocks a new run. A waiting script tries for up to one hour. The file stays on disk, and its text shows the process that holds the lock.
 
 ## Tests
 
@@ -95,8 +106,8 @@ The `-o addopts=""` option avoids the default pytest options in `pyproject.toml`
 
 The script writes these files to `--out-dir`:
 
-- `<arm>_<case>_r<rep>.png`: the image of each run.
-- `<arm>_<case>_r<rep>.metadata.json`: the metadata sidecar, when the command writes one.
+- `<run>_<arm>_<case>_r<rep>/image.png`: the image of each run. `<run>` is a counter, so every run has its own folder. The script removes a folder of the same name from an earlier benchmark before the run, so no run reads an old result.
+- `<run>_<arm>_<case>_r<rep>/image.metadata.json`: the metadata sidecar, when the command writes one.
 - `rows.json`: one object for each run.
 - `report.md`: the report.
 

@@ -14,7 +14,8 @@ extend-ignore-identifiers-re = ["EmbedND", "embed_nd", "alle", "thw", "PNG", "PN
 # mis/unparseable = legitimate English; rewrited = "rewrited_prompt" key the
 # official Qwen-Image-2.1 rewriter can emit, matched deliberately; temperal = legacy
 # "temperal_downsample" key in published Qwen VAE configs and Diffusers;
-# RGBa (in the identifier list above) = premultiplied Pillow image mode.
+# RGBa (in the identifier list above) = premultiplied Pillow image mode; Graphis = the name of a
+# community app in README.md, not a typo of "Graphics".
 [default.extend-words]
 hed = "hed"
 HED = "HED"
@@ -24,3 +25,4 @@ mis = "mis"
 unparseable = "unparseable"
 rewrited = "rewrited"
 temperal = "temperal"
+Graphis = "Graphis"
