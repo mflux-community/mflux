@@ -4,9 +4,13 @@
 
 A measured breakdown of one Z-Image DiT block puts the linear layers at about 81% of block time and
 attention at about 17%, at S=4224. Everything that is neither of those is a few percent. That last
-term is the whole budget for this change. It is also the least reliable number in the measurement. It is
-computed by subtraction, and it spanned 1.4% to 6.8% across runs of configurations that should not
-differ. Quote it as an order of magnitude. Do not quote it as 4.7%.
+term is the whole budget for this change. It is also the least reliable number in the measurement. It
+is computed by subtraction, so it absorbs the error of both other terms.
+
+The term depends on the sequence length. In the #1001 table it is 1.4% at S=4224 (1024x1024) and 6.8%
+at S=5952 (about 1.5 MP). The same table gives 3.8% at S=1152. Treat the spread across those rows as
+a change with resolution and as noise, and do not separate the two. Quote an order of magnitude. Do
+not quote 4.7%. That value is from an earlier draft and the measurement does not support it.
 
 Figures from 2026-11-18 on an M4 Max, one compiled block at S=4224, random bf16 weights. The harness
 lives at `spikes/zimage_dit/` on branch `investigation/z-image-dit-nonmatmul`, PR #1001, not on
@@ -74,9 +78,10 @@ No pairing change is needed. This makes the port cheaper than it first looked.
 
 ## Expected gain
 
-RoPE plus the norm plus the layout change is a subset of that few-percent non-matmul term, so the
-ceiling is the whole of that term. The observed spread, 1.4% to 6.8%, is the honest range, so do not
-quote 4.7% as a bound: one of the runs exceeded it. Expect 1 to 2%, and accept that the uncertainty in
-the budget is of the same size as the gain. Measure the fused path against the composed path at S=4224 before and after. Keep the
-bitwise comparison in the test. Repeat each timing enough times to clear the run-to-run band, which is
-about plus or minus 1.5% of block time for this method.
+RoPE plus the norm plus the layout change is a subset of the non-matmul term, so the ceiling is the
+whole of that term. At S=4224 that term is 1.4% of the block, which is inside the run-to-run band of
+about plus or minus 1.5% of block time for this method. A gain at S=4224 therefore cannot be told
+apart from noise with a single run. The ceiling is higher at long sequences: 6.8% of the block at
+S=5952. Test the port there first. Measure the fused path against the composed path at S=4224 and
+S=5952, before and after. Keep the bitwise comparison in the test. Repeat each timing enough times to
+clear the run-to-run band.

@@ -2,13 +2,13 @@
 
 ## The problem
 
-`ZImage._predict` returns `mx.compile(predict)` (`variants/z_image.py:263-265`). The DiT sequence
+`ZImage._predict` returns `mx.compile(predict)` (`variants/z_image.py:270-272`). The DiT sequence
 length is image tokens plus caption tokens (`transformer.py:137` on `main`, `:139` after PR #1001).
 Image tokens depend only on resolution. Caption tokens depend on prompt length, and `_patchify`
 pads them up to a multiple of 32 (`transformer.py:201` on `main`, `:202` after PR #1001). A new
 caption length therefore produces a new input shape.
 
-One hardware exception matters for any measurement of this. `variants/z_image.py:263-265` returns the
+Two exceptions matter for any measurement of this. First, `variants/z_image.py:270-272` returns the
 uncompiled `predict` when `AppleSiliconUtil.is_m1_or_m2()` is true. That predicate tests for "max" or
 "ultra" first. It returns false when either appears (`utils/apple_silicon.py:15-17`), so it is true
 only for the base and Pro members of those two generations. Four chips skip `mx.compile` for `predict`: M1,
@@ -17,6 +17,11 @@ and M2 Ultra. A first-step measurement on one of those four says nothing about r
 DiT graph, because `predict` never traces there. The scheduler step is the exception: `_step`
 (`schedulers/flow_match_euler_discrete_scheduler.py:13`) is compiled with `shapeless=True` on every
 chip, so those four chips still run one compiled function. It does not retrace on a shape change.
+
+Second, `--ssd-stream` skips the compile on every chip. `generate_image` passes
+`compile_predict=not self.ssd_stream` (`variants/z_image.py:119`), and `_predict` returns the uncompiled
+`predict` when that flag is false (`:270-272`). A first-step timing taken with `--ssd-stream` says
+nothing about retracing, on any chip.
 
 MLX recompiles a compiled function when an input shape changes. The `shapeless` option exists
 specifically to stop that: `mx.compile(fun, shapeless=True)` is documented in
@@ -97,5 +102,5 @@ That file is an untracked local tool. It has no commit anywhere in this repo, so
 tree.
 
 Also confirm whether a new `mx.compile` wrapper per `generate_image` call reuses the previous trace.
-`_predict` builds a fresh compiled function on every call (`variants/z_image.py:115`), so the
+`_predict` builds a fresh compiled function on every call (`variants/z_image.py:119`), so the
 per-request cost may be larger than the per-caption-length cost.
