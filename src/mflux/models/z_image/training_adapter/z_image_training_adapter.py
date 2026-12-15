@@ -89,6 +89,8 @@ class ZImageTrainingAdapter(TrainingAdapter):
         image_paths: list[Path | str] | None = None,
     ):
         # Show samples without the training adapter, matching inference behavior.
+        attentions = [m for m in self._z.transformer.modules() if isinstance(m, ZImageAttention)]
+        prior_fused = [m.use_fused for m in attentions]
         ZImageAttention.set_fused(self._z.transformer, True)
         try:
             with self._assistant_disabled():
@@ -101,7 +103,8 @@ class ZImageTrainingAdapter(TrainingAdapter):
                     guidance=self._guidance,
                 )
         finally:
-            ZImageAttention.set_fused(self._z.transformer, False)
+            for module, was_fused in zip(attentions, prior_fused, strict=True):
+                module.use_fused = was_fused
 
     def save_lora_adapter(self, *, path: Path, training_spec: TrainingSpec) -> None:  # noqa: ARG002
         # Save in a Z-image-compatible namespace so it loads via ZImageLoRAMapping.

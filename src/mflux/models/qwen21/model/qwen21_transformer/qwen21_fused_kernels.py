@@ -10,6 +10,7 @@ Set MFLUX_QWEN21_DISABLE_FUSED_PROLOGUE=1 to fall back to the composed-ops path.
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 
 import mlx.core as mx
 
@@ -80,7 +81,18 @@ _fused_qk_norm_rope_unavailable_eps: set[float] = set()  # other eps values, so 
 class FusedQkNormRopeKernels:
     # The caches stay module-level: the tests reset them
     @staticmethod
-    def get(eps: float = 1e-6):
+    def _build(name: str, eps_literal: str):
+        return mx.fast.metal_kernel(
+            name=name,
+            input_names=["q", "k", "wq", "wk", "cos_t", "sin_t"],
+            output_names=["out_q", "out_k"],
+            source=_FUSED_QK_NORM_ROPE_SOURCE.replace("EPS_VALUE", eps_literal),
+            ensure_row_contiguous=False,
+            compile_options={"math_mode": "safe"},
+        )
+
+    @staticmethod
+    def get(eps: float = 1e-6) -> Callable | None:
         global _fused_qk_norm_rope_kernel, _fused_qk_norm_rope_unavailable
         eps = float(eps)  # an int such as 0 would render as the invalid Metal literal "0f"
         if not mx.metal.is_available() or mx.default_device() != mx.gpu:
@@ -90,15 +102,9 @@ class FusedQkNormRopeKernels:
                 return None
             kernel = _fused_qk_norm_rope_kernels.get(eps)
             if kernel is None:
+                name = f"fused_qk_norm_rope_eps_{eps!r}".replace(".", "p").replace("-", "m").replace("+", "")
                 try:
-                    kernel = mx.fast.metal_kernel(
-                        name=f"fused_qk_norm_rope_eps_{eps!r}".replace(".", "p").replace("-", "m").replace("+", ""),
-                        input_names=["q", "k", "wq", "wk", "cos_t", "sin_t"],
-                        output_names=["out_q", "out_k"],
-                        source=_FUSED_QK_NORM_ROPE_SOURCE.replace("EPS_VALUE", f"{eps!r}f"),
-                        ensure_row_contiguous=False,
-                        compile_options={"math_mode": "safe"},
-                    )
+                    kernel = FusedQkNormRopeKernels._build(name, f"{eps!r}f")
                 except (RuntimeError, ValueError):
                     _fused_qk_norm_rope_unavailable_eps.add(eps)
                     return None
@@ -108,14 +114,7 @@ class FusedQkNormRopeKernels:
             return None
         if _fused_qk_norm_rope_kernel is None:
             try:
-                _fused_qk_norm_rope_kernel = mx.fast.metal_kernel(
-                    name="fused_qk_norm_rope",
-                    input_names=["q", "k", "wq", "wk", "cos_t", "sin_t"],
-                    output_names=["out_q", "out_k"],
-                    source=_FUSED_QK_NORM_ROPE_SOURCE.replace("EPS_VALUE", "1e-6f"),
-                    ensure_row_contiguous=False,
-                    compile_options={"math_mode": "safe"},
-                )
+                _fused_qk_norm_rope_kernel = FusedQkNormRopeKernels._build("fused_qk_norm_rope", "1e-6f")
             except (RuntimeError, ValueError):
                 # Cache unsupported construction, not failures while dispatching the kernel.
                 _fused_qk_norm_rope_unavailable = True

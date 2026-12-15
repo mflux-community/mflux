@@ -36,37 +36,53 @@ def test_preview_image_uses_training_guidance(monkeypatch):
     assert adapter._z.last_generate_kwargs["guidance"] == 5.0
 
 
-def _attention_modules(adapter):
-    return [m for m in adapter.transformer().modules() if isinstance(m, ZImageAttention)]
+class TestZImageFusedTraining:
+    @staticmethod
+    def _attention_modules(adapter):
+        return [m for m in adapter.transformer().modules() if isinstance(m, ZImageAttention)]
 
+    @staticmethod
+    def _preview_with_failing_generate(adapter, monkeypatch):
+        seen = []
 
-@pytest.mark.fast
-def test_freeze_base_turns_the_fused_kernel_off(monkeypatch):
-    # the fused QK-norm RoPE kernel has no gradient, so training must not use it
-    monkeypatch.setattr(z_adapter_module, "ZImage", _FakeZImage)
-    adapter = z_adapter_module.ZImageTrainingAdapter(model_config=ModelConfig.z_image(), quantize=None)
-    assert all(m.use_fused for m in _attention_modules(adapter))
+        def generate_image(**kwargs):  # noqa: ARG001
+            seen.extend(m.use_fused for m in TestZImageFusedTraining._attention_modules(adapter))
+            raise RuntimeError("preview failed")
 
-    adapter.freeze_base()
+        monkeypatch.setattr(adapter, "_assistant_disabled", lambda: nullcontext())
+        monkeypatch.setattr(adapter._z, "generate_image", generate_image)
+        with pytest.raises(RuntimeError):
+            adapter.generate_preview_image(seed=7, prompt="test", width=1024, height=1024, steps=6)
+        return seen
 
-    assert not any(m.use_fused for m in _attention_modules(adapter))
+    @pytest.mark.fast
+    def test_freeze_base_turns_the_fused_kernel_off(self, monkeypatch):
+        # the fused QK-norm RoPE kernel has no gradient, so training must not use it
+        monkeypatch.setattr(z_adapter_module, "ZImage", _FakeZImage)
+        adapter = z_adapter_module.ZImageTrainingAdapter(model_config=ModelConfig.z_image(), quantize=None)
+        assert all(m.use_fused for m in self._attention_modules(adapter))
 
+        adapter.freeze_base()
 
-@pytest.mark.fast
-def test_preview_image_turns_the_fused_kernel_on_and_restores_it(monkeypatch):
-    monkeypatch.setattr(z_adapter_module, "ZImage", _FakeZImage)
-    adapter = z_adapter_module.ZImageTrainingAdapter(model_config=ModelConfig.z_image(), quantize=None)
-    monkeypatch.setattr(adapter, "_assistant_disabled", lambda: nullcontext())
-    adapter.freeze_base()
-    seen = []
+        assert not any(m.use_fused for m in self._attention_modules(adapter))
 
-    def generate_image(**kwargs):  # noqa: ARG001
-        seen.extend(m.use_fused for m in _attention_modules(adapter))
-        raise RuntimeError("preview failed")
+    @pytest.mark.fast
+    def test_preview_image_turns_the_fused_kernel_on_and_restores_it(self, monkeypatch):
+        monkeypatch.setattr(z_adapter_module, "ZImage", _FakeZImage)
+        adapter = z_adapter_module.ZImageTrainingAdapter(model_config=ModelConfig.z_image(), quantize=None)
+        adapter.freeze_base()
 
-    monkeypatch.setattr(adapter._z, "generate_image", generate_image)
-    with pytest.raises(RuntimeError):
-        adapter.generate_preview_image(seed=7, prompt="test", width=1024, height=1024, steps=6)
+        seen = self._preview_with_failing_generate(adapter, monkeypatch)
 
-    assert seen and all(seen)
-    assert not any(m.use_fused for m in _attention_modules(adapter))
+        assert seen and all(seen)
+        assert not any(m.use_fused for m in self._attention_modules(adapter))
+
+    @pytest.mark.fast
+    def test_preview_image_restores_the_prior_fused_state(self, monkeypatch):
+        monkeypatch.setattr(z_adapter_module, "ZImage", _FakeZImage)
+        adapter = z_adapter_module.ZImageTrainingAdapter(model_config=ModelConfig.z_image(), quantize=None)
+        assert all(m.use_fused for m in self._attention_modules(adapter))
+
+        self._preview_with_failing_generate(adapter, monkeypatch)
+
+        assert all(m.use_fused for m in self._attention_modules(adapter))
