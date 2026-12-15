@@ -578,6 +578,28 @@ print(metadata)
 ```
 </details>
 
+### What `generation_time_seconds` measures
+
+`generation_time_seconds` is the time from the start of a timer to the end of generation. It does not include the model load, with one exception below.Whether it includes the VAE decode depends on one thing. The question is whether MLX has run the decode when the code reads the timer. The model family does not decide it.
+
+- **MLX runs the decode before the code reads the timer. The value includes the decode.** The VAE runs block by block in Z-Image, FLUX.2, FLUX.3, FIBO 2, Ideogram 4, MOSS, ERNIE, Lens and Qwen-Image 2.1.
+- **The decode is still lazy when the code reads the timer. The value does not include the decode.** This applies to these models:
+  - The FLUX variants: txt2img, ControlNet, Kontext, Fill, In-Context, Depth, Redux and the two Concept variants.
+  - Qwen Image, Qwen Image Edit, Anima, Krea 2, Boogu, DreamLite, FIBO, Ming and SeedVR2. MLX runs the decode later.
+- **Iris and SenseNova** have no VAE decode to count.
+
+Two options change the lists above:
+
+- **`--vae-tiling`:** the tiler converts each decoded tile to NumPy. MLX then runs the decode before the code reads the timer, so the value includes the decode for every model.
+- **`--pid-decode`:** the PiD decoder loads, and runs, before the code reads the timer. The value includes the decode. On the first call, it also includes the PiD model load, because the decoder is cached after that.
+
+The timer starts at the start of the denoising loop. These models differ:
+
+- **Qwen Image Edit:** the timer starts before the prompt encoding and the reference-image encoding (`qwen_image_edit.py:81`).
+- **Lens and Ming:** the timer starts before the prompt encoding (`time.time()` at the start of generation).
+
+Work that MLX has not yet evaluated when the loop starts, such as a lazy text-encoder pass, falls inside the first step. So the first step takes longer than later steps. Lens encodes the prompt lazily (`lens_image.py:101`), so its prompt encoding is in the first step. Ming evaluates the prompt before the loop (`ming_image.py:129`), so its prompt encoding is in the total but not in the first step. Do not divide the value by the step count to get the time per step.
+
 ---
 
 ## PiD pixel-diffusion decode
