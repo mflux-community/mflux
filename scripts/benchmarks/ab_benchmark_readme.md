@@ -68,9 +68,9 @@ Each run has these values:
 | `steady step s` | Median time of the other steps. |
 | `swap grew MB` | Growth of swap during the run. |
 
-The report shows the median of each arm. A case counts only when every arm has a usable run in it. The report names each case that it leaves out. It also shows a ratio for each arm against the baseline. A ratio above 1 means that the arm is faster than the baseline.
+The report shows the median of each arm. The script takes the median of each case first, then the median of those values, so every case has the same weight. A case counts only when every arm has a usable run in it. The report names each case that it leaves out. It also shows a ratio for each arm against the baseline. A ratio above 1 means that the arm is faster than the baseline.
 
-Step times come from the progress bar that mflux prints on stderr. A command with no progress bar gives no step times.
+Step times come from the progress bar that mflux prints on stderr. When a command prints more than one bar, the script uses the bar with the most steps. If two bars have the same count, it uses the later one. A command that prints a longer bar than the denoising bar gives wrong step times. A command with no progress bar gives no step times.
 
 ## Safety
 

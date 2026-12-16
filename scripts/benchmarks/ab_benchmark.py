@@ -97,14 +97,25 @@ def parse_progress(buffer: bytes) -> tuple[list[tuple[int, int]], bytes]:
     return steps, rest
 
 
-def pick_bar(bars: dict[int, dict[int, float]]) -> dict[int, float]:
-    """Pick the denoising bar from the marks of every progress bar, keyed by the total of the bar.
+def record_mark(bars: list[tuple[int, dict[int, float]]], n: int, total: int, now: float) -> None:
+    """Add the time at which a bar first showed n steps done. A bar that restarts (n goes down) is a new bar."""
+    for bar_total, marks in reversed(bars):
+        if bar_total == total:
+            if n >= max(marks):
+                marks.setdefault(n, now)
+                return
+            break
+    bars.append((total, {n: now}))
+
+
+def pick_bar(bars: list[dict[int, float]]) -> dict[int, float]:
+    """Pick the denoising bar from the marks of every progress bar, in the order in which the bars started.
 
     A run can print other bars first, such as a download or a weight load. The denoising bar is the one with the most
     steps seen. A bar with the same count that started later wins, because the denoising loop runs after the loads.
     """
     best: dict[int, float] = {}
-    for marks in bars.values():
+    for marks in bars:
         if len(marks) >= len(best):
             best = marks
     return best
@@ -152,10 +163,18 @@ def summarise(rows: list[Row], arms: list[str], discard_swap_mb: float) -> dict:
     cases_used = [c for c in cases if all(any(r.arm == a and r.case == c for r in usable) for a in arms)]
     usable = [r for r in usable if r.case in cases_used]
     metrics = ("wall_s", "gen_s", "first_step_s", "steady_step_s")
-    medians = {
-        arm: {m: median([getattr(r, m) for r in usable if r.arm == arm and getattr(r, m) is not None]) for m in metrics}
-        for arm in arms
-    }
+
+    def arm_median(arm: str, metric: str) -> float | None:
+        # The median of the case medians gives each case the same weight, whatever number of runs it kept.
+        per_case = [
+            median(
+                [getattr(r, metric) for r in usable if r.arm == arm and r.case == c and getattr(r, metric) is not None]
+            )
+            for c in cases_used
+        ]
+        return median([v for v in per_case if v is not None])
+
+    medians = {arm: {m: arm_median(arm, m) for m in metrics} for arm in arms}
     base = medians[arms[0]]
     ratios = {}
     for arm in arms[1:]:
@@ -236,7 +255,7 @@ class Guard:
 
 def run_once(command: list[str], image: Path, guard: Guard) -> tuple[Row, str]:
     """Run one command in its own process group. Return a partly filled Row and the tail of stderr."""
-    bars: dict[int, dict[int, float]] = {}  # the total of a bar -> {steps done: time}
+    bars: list[tuple[int, dict[int, float]]] = []  # one (total, {steps done: time}) for each bar that ran
     tail = bytearray()
     start = time.perf_counter()
     proc = subprocess.Popen(
@@ -251,10 +270,10 @@ def run_once(command: list[str], image: Path, guard: Guard) -> tuple[Row, str]:
             del tail[:-4000]
             steps, buffer = parse_progress(buffer + chunk)
             for n, total in steps:
-                bars.setdefault(total, {}).setdefault(n, now)
+                record_mark(bars, n, total, now)
             # Stamp a frame when its progress fields arrive. Do not wait for the next delimiter.
             for found in PROGRESS.finditer(buffer):
-                bars.setdefault(int(found.group(2)), {}).setdefault(int(found.group(1)), now)
+                record_mark(bars, int(found.group(1)), int(found.group(2)), now)
 
     reader = threading.Thread(target=read_stderr, daemon=True)
     reader.start()
@@ -284,7 +303,7 @@ def run_once(command: list[str], image: Path, guard: Guard) -> tuple[Row, str]:
         raise
     reader.join(timeout=5)
     wall = time.perf_counter() - start
-    first, steady = step_times(pick_bar(bars))
+    first, steady = step_times(pick_bar([marks for _, marks in bars]))
     row = Row(
         "", "", 0, proc.returncode == 0 and killed is None, wall, None, first, steady, killed=killed, image=str(image)
     )

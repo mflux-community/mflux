@@ -92,13 +92,13 @@ class TestStepTimes:
     def test_the_bar_with_the_most_steps_is_the_denoising_bar(self):
         download = {0: 0.0, 1: 0.5, 2: 1.0}
         denoise = {0: 2.0, 1: 5.0, 2: 6.0, 3: 7.0, 4: 8.0}
-        assert ab.pick_bar({3: download, 4: denoise}) == denoise
-        assert ab.pick_bar({4: denoise, 3: download}) == denoise
+        assert ab.pick_bar([download, denoise]) == denoise
+        assert ab.pick_bar([denoise, download]) == denoise
 
     def test_a_later_bar_wins_a_tie(self):
         load = {0: 0.0, 1: 1.0, 2: 2.0}
         denoise = {0: 3.0, 1: 4.0, 2: 5.0}
-        assert ab.pick_bar({2: load, 3: denoise}) == denoise
+        assert ab.pick_bar([load, denoise]) == denoise
 
     def test_one_step_has_no_steady_value(self):
         assert ab.step_times({0: 0.0, 1: 2.0}) == (2.0, None)
@@ -384,3 +384,19 @@ class TestMain:
         lock = tmp_path / "000_a_run_r0" / "benchmark.lock"
         with pytest.raises(SystemExit, match="outside --out-dir"):
             ab.main(["--arm", "a=echo {image}", "--out-dir", str(tmp_path), "--lock-file", str(lock)])
+
+    def test_each_case_has_the_same_weight_in_the_median(self):
+        def row(arm, case, wall):
+            return ab.Row(arm, case, 0, True, wall, wall, 5.0, 2.0)
+
+        rows = [row("base", "light", 1)] * 3 + [row("base", "heavy", 100)]
+        rows += [row("other", "light", 1)] + [row("other", "heavy", 100)] * 3
+        summary = ab.summarise(rows, ["base", "other"], 64)
+        assert summary["medians"]["base"]["wall_s"] == summary["medians"]["other"]["wall_s"]
+        assert summary["ratios_vs_first_arm"]["other"]["wall_s"] == pytest.approx(1.0)
+
+    def test_a_bar_that_restarts_with_the_same_total_is_a_new_bar(self):
+        bars = []
+        for n, now in [(0, 1.0), (1, 2.0), (0, 10.0), (1, 10.5), (1, 99.0)]:
+            ab.record_mark(bars, n, 4, now)
+        assert bars == [(4, {0: 1.0, 1: 2.0}), (4, {0: 10.0, 1: 10.5})]
