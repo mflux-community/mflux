@@ -9,6 +9,12 @@ Run `just test`.
 Only mark `@pytest.mark.slow` or `@pytest.mark.high_memory_requirement` when a test exceeds CI's time or memory budget (typically weight downloads / image generation).<br><br>
 - [ ] **`ruff check` and `ruff format` are clean**
 `uv run ruff` uses the version pinned in the dev dependencies of `pyproject.toml`, which is the single source of truth for pre-commit and CI; `pre-commit run -a` covers it locally.<br><br>
+- [ ] **`ty check` is clean**
+`just typecheck` (the type checker version is pinned in `pyproject.toml` dev deps; CI runs it after pytest).<br><br>
+- [ ] **Justfile formatting is clean**
+`just lint-justfile` passes; fix with `just fmt-justfile` if needed.<br><br>
+- [ ] **Golden images untouched unless explicitly asked**
+Do not regenerate `tests/resources/reference_*.png` to make a test green — report the mismatch instead.<br><br>
 - [ ] **Release note block below filled in**
 Every PR gets a note. Do not write `none`.<br><br>
 - [ ] **Docs updated where behavior changed**

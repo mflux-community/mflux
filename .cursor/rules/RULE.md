@@ -22,9 +22,10 @@ These rules exist to make agent work in this repo **predictable, verifiable, and
 - Prefer faster scopes first (`just test-fast` → `just test-slow` → `just test`).
 - For the full playbook (how to handle failures and golden diffs), use the `mflux-testing` skill.
 
-## Lint / format
+## Lint / format / typecheck
 
 - Use the justfile recipes for repo workflows: `just lint`, `just format`, `just check`.
+- Run `just typecheck` (ty, pinned in `pyproject.toml` dev deps) and `just lint-justfile` before opening a PR — CI runs both, and neither is covered by `just lint`.
 
 ## CI / GitHub Actions
 

@@ -182,6 +182,8 @@ See the [common README](src/mflux/models/common/README.md) for detailed usage an
 
 ### 🦄 Contributors
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, verification, and the PR workflow.
+
 <img src="https://contrib.rocks/image?repo=mflux-community/mflux" />
 
 MFlux was originally created by [Filip Strand](https://github.com/filipstrand) in August 2024 and moved to this organisation in August 2026. It is maintained by:
