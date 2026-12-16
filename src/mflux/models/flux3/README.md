@@ -146,6 +146,8 @@ mflux-train --resume /path/to/checkpoint.zip
 
 Train with unquantized, 4-bit, or 8-bit weights. Set `training_loop.timestep_type` to `sigmoid` (default),
 `shift`, or `uniform`. Klein Base samples continuous noise levels, so omit `timestep_low` and `timestep_high`.
+Training previews use the Base guidance default of 3.5 when `guidance` is omitted or set to `null`.
+An explicit value, including `0.0`, overrides the default.
 The [common training guide](../common/README.md#training-lora) covers data layout and checkpoint files.
 
 From the training output directory, extract the adapter from its checkpoint ZIP. Replace `0000050` in both filenames

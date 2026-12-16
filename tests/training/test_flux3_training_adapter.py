@@ -15,7 +15,7 @@ from mflux.models.common.lora.layer.linear_lora_layer import LoRALinear
 from mflux.models.common.lora.mapping.lora_loader import LoRALoader
 from mflux.models.common.training.dataset.batch import DataItem
 from mflux.models.common.training.runner import TrainingRunner
-from mflux.models.common.training.state.training_spec import LoraTargetSpec, TrainingLoopSpec
+from mflux.models.common.training.state.training_spec import LoraTargetSpec, TrainingLoopSpec, TrainingSpec
 from mflux.models.common.training.trainer import TrainingTrainer
 from mflux.models.flux3.latent_creator.flux3_latent_creator import Flux3LatentCreator
 from mflux.models.flux3.training_adapter import flux3_training_adapter as adapter_module
@@ -302,10 +302,20 @@ def test_prompt_cache_hazard_control(monkeypatch):
 
 
 @pytest.mark.fast
-def test_released_text_encoder_leaves_previews_working(monkeypatch):
+@pytest.mark.parametrize(
+    ("guidance_config", "expected_guidance"),
+    [({}, 3.5), ({"guidance": None}, 3.5), ({"guidance": 0.0}, 0.0), ({"guidance": 4.0}, 4.0)],
+)
+def test_released_text_encoder_leaves_previews_working(monkeypatch, tmp_path, guidance_config, expected_guidance):
     adapter = _Adapter.create(monkeypatch)
     model = adapter.model()
-    spec = _Adapter.spec(preview_prompts=["a fox in fresh snow"])
+    config_path = Flux3TinyRun.write_config(tmp_path, model="flux3-klein-base")
+    config = json.loads(Path(config_path).read_text())
+    config.pop("guidance")
+    config.update(guidance_config)
+    config["monitoring"] = {"generate_image_frequency": 1}
+    (tmp_path / "data" / "preview.txt").write_text("a fox in fresh snow")
+    spec = TrainingSpec.from_conf(config, config_path, create_output_dir=False)
     adapter.create_config(spec, width=48, height=32)
 
     assert adapter.release_text_encoder(spec) is True
@@ -315,7 +325,7 @@ def test_released_text_encoder_leaves_previews_working(monkeypatch):
     adapter.freeze_base()
     image = adapter.generate_preview_image(seed=1, prompt="a fox in fresh snow", width=48, height=32, steps=2)
     assert image.size == (48, 32)
-    assert model._generate_calls[-1]["guidance"] == 4.0
+    assert model._generate_calls[-1]["guidance"] == expected_guidance
     assert model.prompt_cache == {}
     with pytest.raises(ValueError, match="not encoded before the text encoder was released"):
         adapter.generate_preview_image(seed=1, prompt="an unseen prompt", width=48, height=32, steps=2)

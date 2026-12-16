@@ -111,14 +111,16 @@ class TrainingParityExporter:
         }
         arrays["metadata"] = np.array(json.dumps(metadata, sort_keys=True))
         output.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(output, **arrays)
-        if output.stat().st_size >= 2_000_000:
+        with output.open("wb") as fixture:
+            np.savez_compressed(fixture, **arrays)
+        size = output.stat().st_size
+        if size >= 2_000_000:
             raise RuntimeError("Reference fixture exceeds the 2 MB budget")
         print(
             json.dumps(
                 {
                     "output": str(output),
-                    "bytes": output.stat().st_size,
+                    "bytes": size,
                     "lora_layers": len(targets),
                     "gradients_per_case": 2 * len(targets),
                     "losses": {label: float(arrays[f"case/{label}/loss"]) for label in TrainingParityExporter.SIGMAS},
