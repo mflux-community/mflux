@@ -36,6 +36,8 @@ Quantization reduces memory use and speeds up inference. Most models support `--
 
 For most built-in models, `--quantize N` loads the pre-quantized `mflux-community/<model>-mflux-q<N>` repo, a much smaller download than the upstream bf16 weights. The upstream weights are still used, and quantized as they load, when they are already fully in your Hugging Face cache, when a LoRA is baked in (the bake needs the bf16 weights), when the org has no repo at that level, for `mflux-train` and `mflux-save`, and for a local path or a third-party `--model`. The log line `Weights: ...` says which one was loaded and why.
 
+Without `--quantize`, the command line picks the level from the Mac's memory: q3 below 16 GB, q4 from 16 GB, q6 from 24 GB, q8 from 36 GB and the bf16 repo from 64 GB. Some large models pick a lower level on small Macs (Qwen-Image: q3 at 16 GB). The same exceptions apply, and a baked LoRA keeps the upstream weights unquantized, as before. `--quantize bf16` (or `16`) loads the bf16 repo, and `--quantize none` (or `off`, `0`) loads the upstream weights unquantized. The Python API without `quantize` keeps the upstream weights.
+
 ```sh
 mflux-generate-z-image-turbo \
   --model z-image-turbo \
@@ -375,7 +377,7 @@ FLUX.1 uses `mflux-generate` with `--model dev` (or `schnell` / `krea-dev`) and 
 - **Edit mode limitation**: Edit training currently supports only FLUX.2-klein-base models (`flux2-klein-base-4b` or `flux2-klein-base-9b`).
 - **Memory**: `"gradient_checkpointing": true` recomputes each transformer block's activations during the backward pass instead of keeping all of them, and evaluates the gradients last-block-first (the evaluation order matters in MLX; in tree order the recomputed blocks all stay alive and the saving disappears). Steps get ~30% slower and peak memory drops to roughly "weights + a couple of blocks". Turn it on when a run is killed at the first training step; it is what makes FLUX.2 klein edit training fit on 32–36 GB machines. Combine with `"quantize": 8` and `"low_ram": true` on the tightest machines.
 - To train a local copy of a model, you can specify the path to that model in the training spec JSON alongside the `model` using the `model_path` key.
-- For model-specific config fields, see the [Z-Image README](../z_image/README.md) and [FLUX.2 README](../flux2/README.md).
+- For model-specific config fields, see [Z-Image](../z_image/README.md), [FLUX.2](../flux2/README.md), and [FLUX 3 Image Klein Base](../flux3/README.md#lora-training).
 
 CLI example using the repo training sample ([train.json](training/_example/train.json)):
 
@@ -576,6 +578,28 @@ print(metadata)
 ```
 </details>
 
+### What `generation_time_seconds` measures
+
+`generation_time_seconds` is the time from the start of a timer to the end of generation. It does not include the model load, with one exception below.Whether it includes the VAE decode depends on one thing. The question is whether MLX has run the decode when the code reads the timer. The model family does not decide it.
+
+- **MLX runs the decode before the code reads the timer. The value includes the decode.** The VAE runs block by block in Z-Image, FLUX.2, FLUX.3, FIBO 2, Ideogram 4, MOSS, ERNIE, Lens and Qwen-Image 2.1.
+- **The decode is still lazy when the code reads the timer. The value does not include the decode.** This applies to these models:
+  - The FLUX variants: txt2img, ControlNet, Kontext, Fill, In-Context, Depth, Redux and the two Concept variants.
+  - Qwen Image, Qwen Image Edit, Anima, Krea 2, Boogu, DreamLite, FIBO, Ming and SeedVR2. MLX runs the decode later.
+- **Iris and SenseNova** have no VAE decode to count.
+
+Two options change the lists above:
+
+- **`--vae-tiling`:** the tiler converts each decoded tile to NumPy. MLX then runs the decode before the code reads the timer, so the value includes the decode for every model.
+- **`--pid-decode`:** the PiD decoder loads, and runs, before the code reads the timer. The value includes the decode. On the first call, it also includes the PiD model load, because the decoder is cached after that.
+
+The timer starts at the start of the denoising loop. These models differ:
+
+- **Qwen Image Edit:** the timer starts before the prompt encoding and the reference-image encoding (`qwen_image_edit.py:81`).
+- **Lens and Ming:** the timer starts before the prompt encoding (`time.time()` at the start of generation).
+
+Work that MLX has not yet evaluated when the loop starts, such as a lazy text-encoder pass, falls inside the first step. So the first step takes longer than later steps. Lens encodes the prompt lazily (`lens_image.py:101`), so its prompt encoding is in the first step. Ming evaluates the prompt before the loop (`ming_image.py:129`), so its prompt encoding is in the total but not in the first step. Do not divide the value by the step count to get the time per step.
+
 ---
 
 ## PiD pixel-diffusion decode
@@ -739,6 +763,18 @@ image.save("image.png")
 CLIs are configured with default logging. Pass `-v`/`--verbose` to add more debug output.
 Logs go to stderr, so piping stdout is unaffected.
 When [rich](https://github.com/Textualize/rich) is installed and stderr is a terminal, logs become even prettier.
+
+### Stopping a run (`SIGTERM`)
+
+Generation and upscale CLIs stop at a step boundary when they receive `SIGTERM`, instead of in the middle of a step:
+
+- **Before the model is loaded** (parsing, downloading, loading weights), `SIGTERM` ends the process at once, as it always did.
+- **While waiting on `--prompt -`**, `SIGTERM` ends the wait at once, and the process ends by `SIGTERM`.
+- **After the model is loaded**, the first `SIGTERM` stops the run at the next denoising step. The interrupt callbacks run (matching `Ctrl-C`, so `--stepwise-image-output-dir` keeps the completed step images and writes their composite), the CLI prints `Stopping image generation at step N/M (SIGTERM)`, and the process ends by `SIGTERM`. A shell reports exit status `143`; Python's `subprocess` reports `returncode == -15`, as before. A `SIGTERM` that arrives before the first step (during text encoding, or between seeds) prints `Stopping image generation (SIGTERM)` instead, with no interrupt callbacks. A download that starts after the model is loaded, such as the `--pid-decode` decoder or a ControlNet preprocessor, finishes before the run stops.
+- **A second `SIGTERM`** ends the process at once, even in the middle of a step. It also ends by `SIGTERM`, so a caller sees the same result either way.
+- **After the last step** (VAE decode and save), a `SIGTERM` lets the image, and its `--make-conf` sidecar, finish writing before the process ends by `SIGTERM`. A caller that stops a run near its end should check for the output file rather than trust the exit status.
+
+`mflux-train` is not covered: it has its own interrupt and checkpoint handling.
 
 ---
 

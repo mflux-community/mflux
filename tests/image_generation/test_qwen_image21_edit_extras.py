@@ -1,8 +1,10 @@
 import json
+import signal
 import sys
 from argparse import Namespace
 from contextlib import nullcontext
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import mlx.core as mx
 import numpy as np
@@ -13,6 +15,7 @@ from transformers import Qwen3VLConfig, Qwen3VLForConditionalGeneration
 
 from mflux.callbacks.callback_manager import CallbackManager
 from mflux.callbacks.callback_registry import CallbackRegistry
+from mflux.cli.graceful_shutdown import GracefulShutdown
 from mflux.models.common.compute_precision import ComputePrecision
 from mflux.models.common.config import ModelConfig
 from mflux.models.qwen21.cli import (
@@ -425,6 +428,30 @@ def test_verify_retries_until_the_check_passes(tmp_path):
     }
     assert len(model.transformer.calls) == 8  # original + one retry
     assert recorder.seeds == [1, 2]  # the retry moves to the next seed
+
+
+def test_a_pending_stop_keeps_the_image_instead_of_a_verify_retry(tmp_path):
+    # A SIGTERM that lands during the first image keeps that image: a retry would stop at its first step.
+    model = _stub_model()
+    recorder = _Recorder()
+    model.callbacks.register(recorder)
+    with patch.object(GracefulShutdown, "_end_by_signal") as end_by_signal:
+        with GracefulShutdown() as shutdown:
+
+            def reply(instruction, images, tokens):
+                shutdown._signal_received = signal.SIGTERM
+                return '{"instruction_applied": false, "outside_unchanged": true}'
+
+            model._vision_reply = reply
+            image = _generate(model, tmp_path, verify=True, verify_retries=3)
+    assert image.verification == {
+        "verified": False,
+        "instruction_applied": False,
+        "outside_unchanged": True,
+        "retries": 0,
+    }
+    assert recorder.seeds == [1]  # no retry started
+    end_by_signal.assert_called_once_with(signal.SIGTERM)
 
 
 def test_verify_retries_reuse_the_mask_and_rewritten_prompt(tmp_path):
