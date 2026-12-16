@@ -164,15 +164,16 @@ def summarise(rows: list[Row], arms: list[str], discard_swap_mb: float) -> dict:
     usable = [r for r in usable if r.case in cases_used]
     metrics = ("wall_s", "gen_s", "first_step_s", "steady_step_s")
 
-    def arm_median(arm: str, metric: str) -> float | None:
-        # The median of the case medians gives each case the same weight, whatever number of runs it kept.
-        per_case = [
-            median(
-                [getattr(r, metric) for r in usable if r.arm == arm and r.case == c and getattr(r, metric) is not None]
-            )
-            for c in cases_used
+    def case_values(arm: str, case: str, metric: str) -> list[float]:
+        return [
+            getattr(r, metric) for r in usable if r.arm == arm and r.case == case and getattr(r, metric) is not None
         ]
-        return median([v for v in per_case if v is not None])
+
+    def arm_median(arm: str, metric: str) -> float | None:
+        # Use only the cases in which every arm has the metric, so the arms compare the same workloads. The median of
+        # the case medians gives each case the same weight, whatever number of runs it kept.
+        shared = [c for c in cases_used if all(case_values(a, c, metric) for a in arms)]
+        return median([median(case_values(arm, c, metric)) for c in shared])
 
     medians = {arm: {m: arm_median(arm, m) for m in metrics} for arm in arms}
     base = medians[arms[0]]
@@ -425,6 +426,9 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(f"--arm {name!r} needs {{image}} in its command")
     cases = parse_named(args.case, "--case", allow_empty=True) if args.case else {"run": ""}
     args.out_dir.mkdir(parents=True, exist_ok=True)
+    info = args.out_dir.stat()
+    if info.st_uid != os.getuid() or info.st_mode & 0o022:
+        raise SystemExit(f"--out-dir {args.out_dir} must belong to you and not allow writes by other users")
     if not args.no_lock and args.lock_file.resolve().is_relative_to(args.out_dir.resolve()):
         # The script removes old run folders in --out-dir. A lock file inside it could be deleted while it is held.
         raise SystemExit(f"--lock-file {args.lock_file} must be outside --out-dir {args.out_dir}")

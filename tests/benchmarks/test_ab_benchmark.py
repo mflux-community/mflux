@@ -400,3 +400,25 @@ class TestMain:
         for n, now in [(0, 1.0), (1, 2.0), (0, 10.0), (1, 10.5), (1, 99.0)]:
             ab.record_mark(bars, n, 4, now)
         assert bars == [(4, {0: 1.0, 1: 2.0}), (4, {0: 10.0, 1: 10.5})]
+
+    def test_the_ratio_uses_only_the_cases_in_which_every_arm_has_the_metric(self):
+        def row(arm, case, wall, gen):
+            return ab.Row(arm, case, 0, True, wall, gen)
+
+        rows = [
+            row("a", "light", 1, 1),
+            row("a", "heavy", 100, 100),
+            row("b", "light", 1, 1),
+            row("b", "heavy", 100, None),
+        ]
+        summary = ab.summarise(rows, ["a", "b"], 64)
+        assert summary["ratios_vs_first_arm"]["b"]["gen_s"] == pytest.approx(1.0)
+        assert summary["medians"]["a"]["gen_s"] == 1
+
+
+@pytest.mark.fast
+class TestOutDir:
+    def test_an_out_dir_that_others_can_write_is_refused(self, tmp_path):
+        tmp_path.chmod(0o777)
+        with pytest.raises(SystemExit, match="must belong to you"):
+            ab.main(["--arm", "a=echo {image}", "--out-dir", str(tmp_path), "--no-lock"])

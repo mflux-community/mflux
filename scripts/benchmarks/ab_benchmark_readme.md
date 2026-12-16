@@ -20,7 +20,7 @@ uv run python scripts/benchmarks/ab_benchmark.py \
     --arm "lowram=mflux-generate-z-image-turbo --model z-image-turbo -q 8 --steps 8 --seed 1 --low-ram --metadata --output {image}" \
     --case "fox=--prompt 'a red fox in the snow'" \
     --reps 2 \
-    --out-dir /tmp/ab
+    --out-dir "$(mktemp -d)"
 ```
 
 The script prints one JSON line for each run, with the prefix `[bench] `. At the end it prints a report in Markdown.
@@ -31,7 +31,7 @@ To compare a branch with `main`, check out each one in a git worktree. Run each 
 
 ```bash
 --arm "main=env PYTHONPATH=/path/to/main-worktree/src /path/to/venv/bin/python -m mflux.models.z_image.cli.z_image_turbo_generate --model z-image-turbo -q 8 --steps 8 --seed 1 --metadata --output {image}" \
---arm "branch=env PYTHONPATH=/path/to/branch-worktree/src /path/to/venv/bin/python -m mflux.models.z_image.cli.z_image_turbo_generate --model z-image-turbo -q 8 --steps 8 --seed 1 --metadata --output {image}"
+--arm "branch=env PYTHONPATH=/path/to/branch-worktree/src /path/to/venv/bin/python -m mflux.models.z_image.cli.z_image_turbo_generate --model z-image-turbo -q 8 --steps 8 --seed 1 --metadata --output {image}" \
 ```
 
 ## Arguments
@@ -41,7 +41,7 @@ To compare a branch with `main`, check out each one in a git worktree. Run each 
 | `--arm NAME=COMMAND` | required | One command line. It must contain `{image}`. Repeat for each arm. |
 | `--case NAME=EXTRA_ARGS` | one empty case | Arguments added to the end of every arm. Repeat for each case. |
 | `--reps N` | `3` | Number of times to run each arm and case. |
-| `--out-dir DIR` | required | Folder for the run folders, `rows.json`, and `report.md`. |
+| `--out-dir DIR` | required | Folder for the run folders, `rows.json`, and `report.md`. It must belong to you. Other users must not have write access. The script refuses other folders. |
 | `--min-free-percent N` | `3` | Stop a run when free memory is below N percent. |
 | `--swap-limit-mb N` | `6000` | Stop a run when swap grows by more than N MB. |
 | `--discard-swap-mb N` | `64` | Keep a run in the table but leave it out of the medians when swap grows by more than N MB. |
@@ -84,7 +84,7 @@ The `swap grew MB` column shows the largest growth that the script saw during th
 
 A killed run gets `ok: false`. The script stops with exit code 1 when any run fails.
 
-The lock file stops a second benchmark from starting while one runs. The script holds an exclusive `flock` on the file. The system gives up the lock when the holder process ends, so a dead holder never blocks a new run. A waiting script tries for up to one hour. The file stays on disk, and its text shows the last process that held the lock. The text does not show that a process holds it now. Keep the lock file outside `--out-dir`: the script refuses a lock file inside it.
+The lock file stops a second benchmark from starting while one runs. The script holds an exclusive `flock` on the file. The system gives up the lock when the holder process ends, so a dead holder never blocks a new run. A waiting script tries for up to one hour. The file stays on disk, and its text shows the last process that held the lock. The text does not show that a process holds it now. The lock covers only the runs that use the same lock file. For several accounts on one Mac, give each account the same `--lock-file` path. Keep the lock file outside `--out-dir`: the script refuses a lock file inside it.
 
 ## Tests
 
