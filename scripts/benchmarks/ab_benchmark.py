@@ -169,11 +169,13 @@ def summarise(rows: list[Row], arms: list[str], discard_swap_mb: float) -> dict:
             getattr(r, metric) for r in usable if r.arm == arm and r.case == case and getattr(r, metric) is not None
         ]
 
+    def shared_cases(metric: str) -> list[str]:
+        return [c for c in cases_used if all(case_values(a, c, metric) for a in arms)]
+
     def arm_median(arm: str, metric: str) -> float | None:
         # Use only the cases in which every arm has the metric, so the arms compare the same workloads. The median of
         # the case medians gives each case the same weight, whatever number of runs it kept.
-        shared = [c for c in cases_used if all(case_values(a, c, metric) for a in arms)]
-        return median([median(case_values(arm, c, metric)) for c in shared])
+        return median([median(case_values(arm, c, metric)) for c in shared_cases(metric)])
 
     medians = {arm: {m: arm_median(arm, m) for m in metrics} for arm in arms}
     base = medians[arms[0]]
@@ -189,6 +191,7 @@ def summarise(rows: list[Row], arms: list[str], discard_swap_mb: float) -> dict:
         "runs_used": counts,
         "cases_used": cases_used,
         "cases_left_out": [c for c in cases if c not in cases_used],
+        "metric_cases_left_out": {m: [c for c in cases_used if c not in shared_cases(m)] for m in metrics},
     }
 
 
@@ -359,6 +362,12 @@ def report(rows: list[Row], arms: list[str], summary: dict, psnrs: dict, discard
             f"Cases left out for every arm, because an arm has no usable run in them: {', '.join(summary['cases_left_out'])}.",
             "",
         ]
+    for metric, left_out in summary["metric_cases_left_out"].items():
+        if left_out:
+            lines += [
+                f"Cases left out of the {metric} median and ratio, because an arm has no value for it: {', '.join(left_out)}.",
+                "",
+            ]
     lines += ["| arm | runs | wall s | gen s | first step s | steady step s |", "|---|---|---|---|---|---|"]
     for arm in arms:
         m = summary["medians"][arm]

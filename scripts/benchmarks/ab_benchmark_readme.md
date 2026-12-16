@@ -27,7 +27,7 @@ The script prints one JSON line for each run, with the prefix `[bench] `. At the
 
 Use a `--reps` value that is a multiple of the number of arms, and at least 2. The script changes the arm order between reps, so `--reps 1` gives no order balance. With three arms and `--reps 2`, the positions are not equal. Add `--metadata` to each arm, because the `gen s` column comes from the metadata file.
 
-To compare a branch with `main`, check out each one in a git worktree. Run each arm with its own `PYTHONPATH` and Python. Use these lines in place of the arms in the quick start command:
+To compare a branch with `main`, check out each one in a git worktree. Run each arm with its own `PYTHONPATH` and Python. If the branch changes a dependency, give each arm its own virtual environment. With one shared Python, the arms use the same installed packages, and the script does not measure the change. Use these lines in place of the arms in the quick start command:
 
 ```bash
 --arm "main=env PYTHONPATH=/path/to/main-worktree/src /path/to/venv/bin/python -m mflux.models.z_image.cli.z_image_turbo_generate --model z-image-turbo -q 8 --steps 8 --seed 1 --metadata --output {image}" \
@@ -41,7 +41,7 @@ To compare a branch with `main`, check out each one in a git worktree. Run each 
 | `--arm NAME=COMMAND` | required | One command line. It must contain `{image}`. Repeat for each arm. |
 | `--case NAME=EXTRA_ARGS` | one empty case | Arguments added to the end of every arm. Repeat for each case. |
 | `--reps N` | `3` | Number of times to run each arm and case. |
-| `--out-dir DIR` | required | Folder for the run folders, `rows.json`, and `report.md`. It must belong to you. Other users must not have write access. The script refuses other folders. |
+| `--out-dir DIR` | required | Folder for the run folders, `rows.json`, and `report.md`. It must belong to you. Other users must not have write access. The script checks only the owner and the POSIX mode bits. It does not check access control lists. The script writes `rows.json` and `report.md` through any symbolic link that exists in the folder, so use a new folder. |
 | `--min-free-percent N` | `3` | Stop a run when free memory is below N percent. |
 | `--swap-limit-mb N` | `6000` | Stop a run when swap grows by more than N MB. |
 | `--discard-swap-mb N` | `64` | Keep a run in the table but leave it out of the medians when swap grows by more than N MB. |
@@ -68,7 +68,7 @@ Each run has these values:
 | `steady step s` | Median time of the other steps. |
 | `swap grew MB` | Growth of swap during the run. |
 
-The report shows the median of each arm. The script takes the median of each case first, then the median of those values, so every case has the same weight. A case counts only when every arm has a usable run in it. The report names each case that it leaves out. It also shows a ratio for each arm against the baseline. A ratio above 1 means that the arm is faster than the baseline.
+The report shows the median of each arm. The script takes the median of each case first, then the median of those values, so every case has the same weight. A case counts only when every arm has a usable run in it. A metric uses only the cases in which every arm has a value for that metric. The report names each case that it leaves out, for all arms and for each metric. It also shows a ratio for each arm against the baseline. A ratio above 1 means that the arm is faster than the baseline.
 
 Step times come from the progress bar that mflux prints on stderr. When a command prints more than one bar, the script uses the bar with the most steps. If two bars have the same count, it uses the later one. A command that prints a longer bar than the denoising bar gives wrong step times. A command with no progress bar gives no step times.
 
@@ -84,7 +84,7 @@ The `swap grew MB` column shows the largest growth that the script saw during th
 
 A killed run gets `ok: false`. The script stops with exit code 1 when any run fails.
 
-The lock file stops a second benchmark from starting while one runs. The script holds an exclusive `flock` on the file. The system gives up the lock when the holder process ends, so a dead holder never blocks a new run. A waiting script tries for up to one hour. The file stays on disk, and its text shows the last process that held the lock. The text does not show that a process holds it now. The lock covers only the runs that use the same lock file. For several accounts on one Mac, give each account the same `--lock-file` path. Keep the lock file outside `--out-dir`: the script refuses a lock file inside it.
+The lock file stops a second benchmark from starting while one runs. The script holds an exclusive `flock` on the file. The system gives up the lock when the holder process ends, so a dead holder never blocks a new run. A waiting script tries for up to one hour. The file stays on disk, and its text shows the last process that held the lock. The text does not show that a process holds it now. The lock covers only the runs that use the same lock file. For several accounts on one Mac, give each account the same `--lock-file` path. The script creates the file with mode 0644, so a second account gets `PermissionError` and does not wait. Before the first run, create the file and its parent folder, and give every account read and write access to both. Keep the lock file outside `--out-dir`: the script refuses a lock file inside it.
 
 ## Tests
 

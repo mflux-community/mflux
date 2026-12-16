@@ -422,3 +422,17 @@ class TestOutDir:
         tmp_path.chmod(0o777)
         with pytest.raises(SystemExit, match="must belong to you"):
             ab.main(["--arm", "a=echo {image}", "--out-dir", str(tmp_path), "--no-lock"])
+
+    def test_the_report_names_the_cases_left_out_of_one_metric(self):
+        def row(arm, case, wall, gen):
+            return ab.Row(arm, case, 0, True, wall, gen)
+
+        rows = [
+            row("a", "light", 1, 1),
+            row("a", "heavy", 100, 100),
+            row("b", "light", 1, 1),
+            row("b", "heavy", 100, None),
+        ]
+        summary = ab.summarise(rows, ["a", "b"], 64)
+        assert summary["metric_cases_left_out"]["gen_s"] == ["heavy"]
+        assert "left out of the gen_s median and ratio" in ab.report(rows, ["a", "b"], summary, {}, 64)
