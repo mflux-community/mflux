@@ -379,3 +379,8 @@ class TestMain:
     def test_a_malformed_arm_is_refused(self, tmp_path):
         with pytest.raises(SystemExit):
             ab.main(["--arm", "nonsense", "--out-dir", str(tmp_path), "--no-lock"])
+
+    def test_a_lock_file_inside_the_out_dir_is_refused(self, tmp_path):
+        lock = tmp_path / "000_a_run_r0" / "benchmark.lock"
+        with pytest.raises(SystemExit, match="outside --out-dir"):
+            ab.main(["--arm", "a=echo {image}", "--out-dir", str(tmp_path), "--lock-file", str(lock)])

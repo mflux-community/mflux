@@ -406,6 +406,9 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(f"--arm {name!r} needs {{image}} in its command")
     cases = parse_named(args.case, "--case", allow_empty=True) if args.case else {"run": ""}
     args.out_dir.mkdir(parents=True, exist_ok=True)
+    if not args.no_lock and args.lock_file.resolve().is_relative_to(args.out_dir.resolve()):
+        # The script removes old run folders in --out-dir. A lock file inside it could be deleted while it is held.
+        raise SystemExit(f"--lock-file {args.lock_file} must be outside --out-dir {args.out_dir}")
 
     rows: list[Row] = []
     lock = None if args.no_lock else BenchLock(args.lock_file)

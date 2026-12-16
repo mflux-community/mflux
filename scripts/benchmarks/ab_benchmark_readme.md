@@ -25,9 +25,9 @@ uv run python scripts/benchmarks/ab_benchmark.py \
 
 The script prints one JSON line for each run, with the prefix `[bench] `. At the end it prints a report in Markdown.
 
-Use `--reps 2` or more. The script changes the arm order between reps, so `--reps 1` gives no order balance. Add `--metadata` to each arm, because the `gen s` column comes from the metadata file.
+Use a `--reps` value that is a multiple of the number of arms, and at least 2. The script changes the arm order between reps, so `--reps 1` gives no order balance. With three arms and `--reps 2`, the positions are not equal. Add `--metadata` to each arm, because the `gen s` column comes from the metadata file.
 
-To compare a branch with `main`, check out each one in a git worktree. Run each arm with its own `PYTHONPATH` and Python:
+To compare a branch with `main`, check out each one in a git worktree. Run each arm with its own `PYTHONPATH` and Python. Use these lines in place of the arms in the quick start command:
 
 ```bash
 --arm "main=env PYTHONPATH=/path/to/main-worktree/src /path/to/venv/bin/python -m mflux.models.z_image.cli.z_image_turbo_generate --model z-image-turbo -q 8 --steps 8 --seed 1 --metadata --output {image}" \
@@ -54,7 +54,7 @@ To compare a branch with `main`, check out each one in a git worktree. Run each 
 - The script replaces `{image}` with the output path. Every arm must pass it to the command, for example with `--output {image}`.
 - The first arm is the baseline.
 - A case adds its text to the end of every arm. Use cases for prompts or other inputs that do not change the arm.
-- Arms and cases are names. A name may use letters, digits, `.`, `_` and `-`. The script refuses other names.
+- Arms and cases are names. A name must start with a letter or a digit. After that it may use letters, digits, `.`, `_` and `-`. The script refuses other names.
 
 ## Read the output
 
@@ -80,11 +80,11 @@ The script stops a run when memory use is too high. It kills the whole process g
 - Swap growth above `--swap-limit-mb`: the script kills the run.
 - Swap growth above `--discard-swap-mb`: the table keeps the run, and the medians leave it out.
 
-The `swap grew MB` column shows the largest growth that the script saw during the run. The script reads swap each second and once more at the end.
+The `swap grew MB` column shows the largest growth that the script saw during the run. The script reads swap each second and once more after the process ends. The script checks the limits only at each read. A run that ends before the first read has no in-run check. The script can miss growth between two reads.
 
 A killed run gets `ok: false`. The script stops with exit code 1 when any run fails.
 
-The lock file stops a second benchmark from starting while one runs. The script holds an exclusive `flock` on the file. The system gives up the lock when the holder process ends, so a dead holder never blocks a new run. A waiting script tries for up to one hour. The file stays on disk, and its text shows the process that holds the lock.
+The lock file stops a second benchmark from starting while one runs. The script holds an exclusive `flock` on the file. The system gives up the lock when the holder process ends, so a dead holder never blocks a new run. A waiting script tries for up to one hour. The file stays on disk, and its text shows the last process that held the lock. The text does not show that a process holds it now. Keep the lock file outside `--out-dir`: the script refuses a lock file inside it.
 
 ## Tests
 
