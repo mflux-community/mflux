@@ -105,6 +105,8 @@ class ZImageTrainingAdapter(TrainingAdapter):
         finally:
             for module, was_fused in zip(attentions, prior_fused, strict=True):
                 module.use_fused = was_fused
+            # Preview embeddings must not join the optimized parameter tree.
+            self._z.prompt_cache.clear()
 
     def save_lora_adapter(self, *, path: Path, training_spec: TrainingSpec) -> None:  # noqa: ARG002
         # Save in a Z-image-compatible namespace so it loads via ZImageLoRAMapping.

@@ -12,9 +12,11 @@ logger = logging.getLogger(__name__)
 
 
 class Streamer:
-    def __init__(self, cycle: bool):
+    def __init__(self, cycle: bool, stop: int | None = None):
         # cycle: the block after the last one is the first (a transformer run once per step)
+        # stop: optional active block bound so trailing unused blocks are cleared at wrap time without being prefetched
         self.cycle = cycle
+        self.stop = stop
         self.blocks = []
         self.pending = {}
 
@@ -74,8 +76,9 @@ class Streamer:
 
     def prefetch(self, block: "StreamedBlock") -> None:
         ahead = block.position + 1
-        if ahead == len(self.blocks):
-            if not self.cycle:
+        limit = len(self.blocks) if self.stop is None else min(self.stop, len(self.blocks))
+        if ahead >= limit:
+            if not self.cycle or limit <= 0:
                 return
             ahead = 0
         following = self.blocks[ahead]

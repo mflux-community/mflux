@@ -24,7 +24,7 @@ class EncoderLayer(nn.Module):
     def __call__(
         self,
         hidden_states: mx.array,
-        attention_mask: mx.array | None = None,
+        attention_mask: mx.array | str | None = None,
         position_embeddings: tuple[mx.array, mx.array] | None = None,
     ) -> mx.array:
         residual = hidden_states

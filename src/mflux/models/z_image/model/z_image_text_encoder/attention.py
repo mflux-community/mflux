@@ -15,7 +15,6 @@ class Attention(nn.Module):
         self.num_heads = num_attention_heads
         self.num_kv_heads = num_key_value_heads
         self.head_dim = head_dim
-        self.num_kv_groups = num_attention_heads // num_key_value_heads
         self.scale = head_dim**-0.5
 
         self.q_proj = nn.Linear(hidden_size, num_attention_heads * head_dim, bias=False)
@@ -28,7 +27,7 @@ class Attention(nn.Module):
     def __call__(
         self,
         hidden_states: mx.array,
-        attention_mask: mx.array | None = None,
+        attention_mask: mx.array | str | None = None,
         position_embeddings: tuple[mx.array, mx.array] | None = None,
     ) -> mx.array:
         batch_size, seq_len, _ = hidden_states.shape
@@ -42,10 +41,6 @@ class Attention(nn.Module):
 
         if position_embeddings is not None:
             q, k = Attention._apply_rotary_pos_emb(q, k, *position_embeddings)
-
-        if self.num_kv_groups > 1:
-            k = mx.repeat(k, self.num_kv_groups, axis=2)
-            v = mx.repeat(v, self.num_kv_groups, axis=2)
 
         q = mx.transpose(q, axes=(0, 2, 1, 3))
         k = mx.transpose(k, axes=(0, 2, 1, 3))
