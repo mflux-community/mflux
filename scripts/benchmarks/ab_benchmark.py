@@ -442,22 +442,22 @@ def main(argv: list[str] | None = None) -> int:
                         )
                     rows.append(row)
                     print(f"[bench] {json.dumps(row.__dict__)}", flush=True)
+
+        summary = summarise(rows, arms, args.discard_swap_mb)
+        psnrs = {}
+        if args.psnr:
+            first_image = {(r.arm, r.case): Path(r.image) for r in rows if r.rep == 0 and r.ok}
+            for case in cases:
+                for arm in arms[1:]:
+                    a, b = first_image.get((arms[0], case)), first_image.get((arm, case))
+                    psnrs[f"{case}, {arm} against {arms[0]}, rep 0"] = psnr(a, b) if a and b else None
+        (args.out_dir / "rows.json").write_text(json.dumps([r.__dict__ for r in rows], indent=1))
+        text = report(rows, arms, summary, psnrs, args.discard_swap_mb)
+        (args.out_dir / "report.md").write_text(text)
+        print(text)
     finally:
         if lock:
             lock.__exit__(None, None, None)
-
-    summary = summarise(rows, arms, args.discard_swap_mb)
-    psnrs = {}
-    if args.psnr:
-        first_image = {(r.arm, r.case): Path(r.image) for r in rows if r.rep == 0 and r.ok}
-        for case in cases:
-            for arm in arms[1:]:
-                a, b = first_image.get((arms[0], case)), first_image.get((arm, case))
-                psnrs[f"{case}, {arm} against {arms[0]}, rep 0"] = psnr(a, b) if a and b else None
-    (args.out_dir / "rows.json").write_text(json.dumps([r.__dict__ for r in rows], indent=1))
-    text = report(rows, arms, summary, psnrs, args.discard_swap_mb)
-    (args.out_dir / "report.md").write_text(text)
-    print(text)
     return 0 if all(r.ok for r in rows) else 1
 
 
