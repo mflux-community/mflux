@@ -9,9 +9,12 @@ on:
 permissions:
   contents: read
 
+# Never drop push-to-main runs (see tests.yml): a per-SHA group lets every merge's manifest
+# extraction and HF bucket sync complete even when several merges land close together.
+# PR runs share a per-ref group and cancel when superseded.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   extract:

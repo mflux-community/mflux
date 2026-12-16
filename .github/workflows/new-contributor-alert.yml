@@ -1,0 +1,85 @@
+name: New contributor alert
+
+# Alerts maintainers in the persistent "New Contributors" discussion (#1048) when a
+# first-time contributor opens a fork PR, so they can approve the pending CI runs.
+# pull_request_target runs in the base-repo context and does NOT wait for fork approval.
+# Security: this workflow only reads the event payload and posts a discussion comment.
+# It never checks out or executes PR code. All untrusted fields (title, login) travel
+# through env into a JSON payload, never template-expanded into shell source.
+on:
+  pull_request_target:
+    types: [opened]
+
+permissions:
+  discussions: write
+  pull-requests: read
+
+concurrency:
+  group: new-contributor-alert-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  alert:
+    runs-on: ubuntu-latest
+    # Fork PRs only, from authors with no prior commit to this repo.
+    if: github.event.pull_request.head.repo.full_name != github.repository && contains(fromJSON('["FIRST_TIME_CONTRIBUTOR","FIRST_TIMER","NONE"]'), github.event.pull_request.author_association)
+    steps:
+      - name: Post alert to the New Contributors discussion
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DISCUSSION_ID: ${{ vars.NEW_CONTRIBUTORS_DISCUSSION_ID }}
+          MAINTAINERS: ${{ vars.MAINTAINER_LOGINS }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          AUTHOR_ASSOC: ${{ github.event.pull_request.author_association }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys
+
+          discussion_id = os.environ.get("DISCUSSION_ID", "")
+          if not discussion_id:
+              print("::error::Set the NEW_CONTRIBUTORS_DISCUSSION_ID repo variable to the discussion node ID.")
+              sys.exit(1)
+
+          maintainers = os.environ.get("MAINTAINERS", "").split()
+          mentions = " ".join(f"@{m}" for m in maintainers)
+          author = os.environ["AUTHOR"]
+          pr_number = os.environ["PR_NUMBER"]
+          pr_title = os.environ["PR_TITLE"]
+          pr_url = os.environ["PR_URL"]
+          assoc = os.environ["AUTHOR_ASSOC"]
+          head_repo = os.environ["HEAD_REPO"]
+
+          body = (
+              f"### New contributor: @{author}\n\n"
+              f"- **PR:** #{pr_number} — {pr_title}\n"
+              f"- **Link:** {pr_url}\n"
+              f"- **Fork:** `{head_repo}`\n"
+              f"- **Association:** `{assoc}`\n\n"
+              f"{mentions} — a new contributor opened a fork PR. If their CI runs are "
+              f"pending approval, approve them so the required checks can run:\n\n"
+              f"```sh\njust approve-new-contributors\n```\n"
+          )
+
+          query = """
+          mutation($discussionId: ID!, $body: String!) {
+            addDiscussionComment(input: {discussionId: $discussionId, body: $body}) {
+              comment { id url }
+            }
+          }
+          """
+          payload = {"query": query, "variables": {"discussionId": discussion_id, "body": body}}
+          with open("/tmp/new_contributor_comment.json", "w") as f:
+              json.dump(payload, f)
+          result = subprocess.run(
+              ["gh", "api", "graphql", "--input", "/tmp/new_contributor_comment.json"],
+              capture_output=True, text=True,
+          )
+          print(result.stdout)
+          if result.returncode != 0:
+              print(result.stderr, file=sys.stderr)
+              sys.exit(result.returncode)
+          PY
