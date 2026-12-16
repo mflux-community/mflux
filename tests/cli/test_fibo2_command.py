@@ -201,6 +201,17 @@ def test_expand_prompt_writes_the_caption_once_before_fibo2_loads(monkeypatch, t
     assert [call["prompt"] for call in FakeFibo2.instances[0].generate_calls] == [caption, caption]
 
 
+def test_expand_prompt_without_q_quantizes_the_vlm_like_fibo2(monkeypatch, tmp_path):
+    # No -q on a 16 GB Mac: FIBO 2 loads the q4 repo, so FIBO-vlm runs at 4 bits too (#938)
+    from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
+
+    monkeypatch.setattr(PrequantizedResolution, "_memory_bytes", staticmethod(lambda: 16 * 2**30))
+    monkeypatch.setattr(PrequantizedResolution, "_upstream_cached", staticmethod(lambda repo_id, patterns: False))
+    argv = ["--prompt", "an owl", "--expand-prompt", "--seed", "1", "--output", str(tmp_path / "o.png")]
+    run(monkeypatch, cli, argv)
+    assert FakeFiboVLM.calls == [("an owl", 4, 0)]
+
+
 @pytest.mark.parametrize(
     ("caption", "message"),
     [

@@ -6,6 +6,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 
+from mflux.cli.defaults.defaults import GUIDANCE_SCALE
+from mflux.models.common.config.model_config import ModelConfig
 from mflux.models.common.training.state.zip_util import ZipUtil
 
 TRAINING_FILE_NAME_RUN_MANIFEST = "run.json"
@@ -293,8 +295,11 @@ class TrainingSpec:
         absolute_config_path = None if config_path is None else Path(config_path).absolute()
 
         steps = int(config["steps"])
-        guidance_raw = config.get("guidance", 0.0)
-        guidance = 0.0 if guidance_raw is None else float(guidance_raw)
+        guidance_raw = config.get("guidance")
+        if guidance_raw is None:
+            klein_base = ModelConfig.flux3_image_klein_base()
+            guidance_raw = GUIDANCE_SCALE if config["model"] in (klein_base.model_name, *klein_base.aliases) else 0.0
+        guidance = float(guidance_raw)
         quantize_raw = config.get("quantize", None)
         quantize = None if quantize_raw is None else int(quantize_raw)
 

@@ -1,5 +1,6 @@
 from mflux.callbacks.callback_manager import CallbackManager
 from mflux.cli.defaults import defaults as ui_defaults
+from mflux.cli.graceful_shutdown import GracefulShutdown
 from mflux.cli.parser.parsers import CommandLineParser, lora_init_kwargs_from_args
 from mflux.models.flux.latent_creator.flux_latent_creator import FluxLatentCreator
 from mflux.models.flux.variants.depth.flux_depth import Flux1Depth
@@ -24,6 +25,7 @@ def build_parser() -> CommandLineParser:
     return parser
 
 
+@GracefulShutdown.cli_entrypoint
 def main():
     # 0. Parse command line arguments
     parser = build_parser()
