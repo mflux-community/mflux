@@ -83,8 +83,11 @@ the true length alongside the padded tensor, or the padding and position work ha
 Two further costs. Extra pad tokens run through the whole network, and attention cost grows with the
 square of the sequence length. Also, pad tokens are not excluded from attention. They take the pad
 token embedding and then attend and are attended to, so a larger bucket changes the output image, not
-just the runtime. A real pad-excluding mask would be needed to make bucketing output-neutral, and that
-is a model-behaviour change rather than a caching change.
+just the runtime. A real pad-excluding mask would be needed to make bucketing output-neutral. It must keep the tokens
+the model attends to today, which run up to the original length rounded up to a multiple of 32. It
+may exclude only the padding added beyond that length. A mask that also excludes the existing
+multiple-of-32 padding changes the output even with no bucketing. Either mask is a model-behaviour
+change rather than a caching change.
 
 If such a mask is ever added, keep it broadcast-shaped. Measured at S=4224, an additive or boolean
 mask of shape `(1,1,1,S)` costs about 2.6% of the attention call, while a materialised
