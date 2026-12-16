@@ -55,14 +55,19 @@ def test_rope_matches_reference_complex_rotation():
 
 
 def test_transformer_forward_shape():
+    # Shape-only check: the asserted output shape does not depend on width, so this runs at
+    # toy width. At the real hidden_size=3360 the lazily-materialized weights peak at ~6.4 GB,
+    # which exceeds the 7 GB CI runner and swaps (76 s in CI); at 672 the peak is ~0.4 GB.
+    # axes_dim_rope must sum to head_dim = hidden_size // num_attention_heads (= 24 here).
     model = BooguImageTransformer(
-        hidden_size=3360,
+        hidden_size=672,
         num_layers=4,
         num_double_stream_layers=2,
         num_refiner_layers=1,
         num_attention_heads=28,
         num_kv_heads=7,
         instruction_feat_dim=4096,
+        axes_dim_rope=(8, 8, 8),
     )
     latent = mx.random.normal((1, 16, 16, 24))
     out = model(latent, mx.array([0.5]), mx.random.normal((1, 10, 4096)))
