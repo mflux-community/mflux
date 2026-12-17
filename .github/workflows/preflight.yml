@@ -1,0 +1,78 @@
+name: Preflight
+
+# Early static feedback for fork PRs, WITHOUT waiting for first-time-contributor CI
+# approval. Branch protection gates the real checks (lint/tests/py311-smoke/release-note/
+# extract) behind approval for contributors new to GitHub; this gives them a green/red
+# signal on the foreseeable failures within minutes so they can fix before a maintainer
+# approves. These checks are ADVISORY early signal — the required checks still come from
+# tests.yml / release-note.yml / ci-extract.yml.
+#
+# SECURITY BOUNDARY (pull_request_target runs in the base-repo context):
+#   * This workflow checks out the PR head, but it only ever runs STATIC tools on it:
+#     ruff (parses, does not execute) and `python -I -m compileall` (isolated mode so a
+#     PR-planted module shadowing a stdlib name cannot run; compiles bytecode, never imports).
+#   * It NEVER runs pytest, `uv run`/`uv sync`/`uv lock` of the project, ci_extract_models.py,
+#     or anything that imports mflux or executes PR code. `uv lock --check` is deliberately
+#     NOT here: in uv 0.12.4 it still resolves and can run an in-tree build backend for a
+#     malicious path dependency. Lock drift is checked by the approval-gated py311-smoke job.
+#   * The release-note check reads the PR body from the EVENT payload, never from a file in
+#     the checked-out (untrusted) tree, and runs before checkout in isolated mode.
+#   * Token is read-only (contents: read); no secrets; persist-credentials: false; every
+#     action pinned to a full SHA. Reviewers: scrutinise this boundary before merging.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preflight-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      # Payload-only: reads the PR body from the event, not from repo code. Mirrors the
+      # regex in release-note.yml and src/mflux/release/release_notes.py::_FENCE.
+      - name: Release-note block (PR body)
+        env:
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+        run: |
+          python3 -I - <<'PY'
+          import json, os, re, sys
+          event = json.load(open(os.environ["GITHUB_EVENT_PATH"]))
+          body = (event.get("pull_request") or {}).get("body") or ""
+          match = re.search(r"^```release-note[ \t\r]*\n(.*?)^```[ \t\r]*$", body, re.DOTALL | re.IGNORECASE | re.MULTILINE)
+          if match is not None and match.group(1).strip():
+              print("release-note block found")
+              sys.exit(0)
+          print("::error::No complete ```release-note block in the PR description. Add a fenced block opening with exactly ```release-note and a sentence inside. Editing the description re-runs this check; no new commit needed.")
+          sys.exit(1)
+          PY
+
+      - name: Check out PR head (static analysis only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: refs/pull/${{ github.event.pull_request.number }}/head
+          persist-credentials: false
+
+      - name: Install uv and Python 3.11
+        uses: astral-sh/setup-uv@ae62891fec2bb8e7d6c99fc78c9fec3a63790f8d  # v10.0.0
+        with:
+          version: "0.12.4"
+          python-version: "3.11"
+          activate-environment: true
+
+      # Static lint: ruff parses but does not execute the checked-out code.
+      - name: Ruff check and format
+        run: |
+          uvx ruff@0.16.3 check src tests scripts
+          uvx ruff@0.16.3 format --check src tests scripts
+
+      # Byte-compile only, isolated mode: -I keeps the checkout off sys.path so a PR-planted
+      # module shadowing a stdlib name (e.g. compileall.py) cannot execute. Compiles src to
+      # bytecode under the 3.11 floor; never imports it. Lock drift stays in gated py311-smoke.
+      - name: Byte-compile under Python 3.11
+        run: python -I -m compileall -q src
