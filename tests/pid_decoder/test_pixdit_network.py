@@ -1,4 +1,5 @@
 import mlx.core as mx
+import pytest
 
 from mflux.models.common.pid_decoder.pixdit.pixdit_network import PidNet
 
@@ -85,6 +86,9 @@ def test_pidnet_pit_lq_inject_changes_output():
     assert not bool(mx.allclose(out_with_pit, out_without_pit))
 
 
+# Peak ~5.5 GB (full-width qwenimage network): exceeds the 7 GB CI runner and swaps, so this
+# runs on demand with `pytest -m high_memory_requirement` instead of in every default CI run.
+@pytest.mark.high_memory_requirement
 def test_pidnet_real_qwenimage_config_small_spatial():
     # Finding 2 (final integration review): every other test in this file uses shrunk
     # illustrative dims (hidden_size=32, 16x16 grids). The NTK-aware 2D RoPE
