@@ -78,9 +78,9 @@ single source of truth that pre-commit and CI mirror.
 The PR template checklist carries the full list. In short, a new model needs
 shared config wiring (aliases, default steps, mflux-save dispatch,
 capabilities, completions), a thin CLI entrypoint, a model README, the
-`scripts/ci_extract_models.py` overlay, and a README table row. New or changed
-CLI options must be declared in `IGNORED_OPTIONS`/`REJECTED_OPTIONS` so
-`mflux-capabilities` stays truthful.
+`scripts/ci_extract_models.py` overlay with `just ci-extract` after it, and a
+README table row. New or changed CLI options must be declared in
+`IGNORED_OPTIONS`/`REJECTED_OPTIONS` so `mflux-capabilities` stays truthful.
 
 ## Code style
 

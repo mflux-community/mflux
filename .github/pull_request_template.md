@@ -20,7 +20,7 @@ Every PR gets a note. Do not write `none`.<br><br>
 - [ ] **Docs updated where behavior changed**
 README examples/table rows are part of the API contract (see `.cursor/rules/RULE.md`).<br><br>
 - [ ] **New model: shared config wiring**
-aliases, default steps, mflux-save dispatch, capabilities, completions, thin CLI entrypoint and `src/mflux/models/<name>/README.md`.<br><br>
+aliases, default steps, mflux-save dispatch, capabilities, completions, thin CLI entrypoint and `src/mflux/models/<name>/README.md`. CI-manifest wiring: `scripts/ci_extract_models.py` `OVERLAY` for every `AVAILABLE_MODELS` key (or `EXTRA_ENTRIES` for standalone tools), then run `just ci-extract`.<br><br>
 - [ ] **New/changed CLI: ignored/rejected options declared**
 `IGNORED_OPTIONS`/`REJECTED_OPTIONS` declared and `warn_ignored_options` actually called in `main()`, so `mflux-capabilities` stays truthful.
 
