@@ -6,7 +6,7 @@
 
 - [ ] **Tests added/updated run in CI by default**
 Run `just test`.
-Only mark `@pytest.mark.slow` or `@pytest.mark.high_memory_requirement` when a test exceeds CI's time or memory budget (typically weight downloads / image generation).<br><br>
+Only mark `@pytest.mark.slow`, `@pytest.mark.high_memory_requirement`, or `@pytest.mark.known_model` when a test exceeds CI's time or memory budget (typically weight downloads / image generation) or requires a locally installed known model. The default test selection and default CI exclude all three markers.<br><br>
 - [ ] **`ruff check` and `ruff format` are clean**
 `uv run ruff` uses the version pinned in the dev dependencies of `pyproject.toml`, which is the single source of truth for pre-commit and CI; `pre-commit run -a` covers it locally.<br><br>
 - [ ] **`ty check` is clean**

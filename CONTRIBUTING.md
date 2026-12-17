@@ -47,9 +47,11 @@ single source of truth that pre-commit and CI mirror.
 - Golden tests compare generated PNGs against `tests/resources/reference_*.png`.
   **Never regenerate or update reference images unless explicitly asked** —
   a golden mismatch is a signal to report, not a green light to overwrite.
-- Only mark a test `@pytest.mark.slow` or `@pytest.mark.high_memory_requirement`
-  when it exceeds CI's time or memory budget (weight downloads, image
-  generation). Default CI runs everything else.
+- Only mark a test `@pytest.mark.slow`, `@pytest.mark.high_memory_requirement`,
+  or `@pytest.mark.known_model` when it exceeds CI's time or memory budget
+  (weight downloads, image generation) or requires a locally installed known
+  model. The default test selection and default CI exclude all three markers
+  and run everything else.
 
 ## Opening a pull request
 
