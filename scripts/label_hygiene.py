@@ -1,0 +1,176 @@
+"""Reconcile PR status labels against live review + CI state.
+
+Keeps three managed labels truthful so humans and the PR dashboard can see at a glance
+who is waiting on whom:
+
+  fixes-requested  -> a human review currently requests changes
+  waiting-author   -> changes requested, or required CI is red
+  ready-to-merge   -> approved, required CI green, not a draft, no outstanding changes
+
+Only these three labels are ever added or removed; every other label is left alone. The
+reconciler is idempotent and self-healing: a scheduled run clears stale labels (e.g. on a
+PR that was fixed and re-approved, or merged). Bot checks are advisory and never counted.
+
+Read-only by default (prints the plan). Pass --apply to write labels via gh.
+
+Usage:
+    python scripts/label_hygiene.py --repo mflux-community/mflux            # dry-run, all open
+    python scripts/label_hygiene.py --pr 1033 --apply                       # one PR, write
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+
+MANAGED = {"fixes-requested", "waiting-author", "ready-to-merge"}
+REQUIRED_CHECKS = {"lint", "tests", "py311-smoke", "release-note", "extract"}
+READY_COLOR = "2da44e"
+
+
+def gh(args: list[str]) -> object:
+    """Run a gh query that returns JSON."""
+    result = subprocess.run(["gh", *args], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"gh {' '.join(args)}: {result.stderr.strip()}")
+    return json.loads(result.stdout) if result.stdout.strip() else None
+
+
+def gh_mutate(args: list[str]) -> None:
+    """Run a gh mutation (pr edit, label create). These print a URL or nothing, not JSON,
+    so check the exit status only — parsing stdout as JSON would raise and abort the run."""
+    result = subprocess.run(["gh", *args], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"gh {' '.join(args)}: {result.stderr.strip()}")
+
+
+def check_ok(entry: dict) -> bool:
+    if "conclusion" in entry or "status" in entry:
+        return (entry.get("conclusion") or "").upper() in {"SUCCESS", "NEUTRAL", "SKIPPED"}
+    return (entry.get("state") or "").upper() == "SUCCESS"
+
+
+def check_failed(entry: dict) -> bool:
+    if "conclusion" in entry or "status" in entry:
+        return (entry.get("conclusion") or "").upper() in {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"}
+    return (entry.get("state") or "").upper() in {"FAILURE", "ERROR"}
+
+
+def ci_state(rollup: list[dict]) -> str:
+    relevant = [e for e in rollup if (e.get("name") or e.get("context") or "") in REQUIRED_CHECKS]
+    if any(check_failed(e) for e in relevant):
+        return "red"
+    if relevant and {e.get("name") or e.get("context") for e in relevant} >= REQUIRED_CHECKS:
+        if all(check_ok(e) for e in relevant):
+            return "green"
+    return "pending"
+
+
+def desired_labels(pr: dict) -> set[str]:
+    # Closed/merged PRs and drafts carry none of the managed labels.
+    if pr.get("state", "OPEN") != "OPEN" or pr.get("isDraft"):
+        return set()
+    review = pr.get("reviewDecision") or "NONE"
+    changes = review == "CHANGES_REQUESTED"
+    approved = review == "APPROVED"
+    ci = ci_state(pr.get("statusCheckRollup") or [])
+    want: set[str] = set()
+    if changes:
+        want |= {"fixes-requested", "waiting-author"}
+    elif ci == "red":
+        want.add("waiting-author")
+    if approved and ci == "green" and not changes:
+        want.add("ready-to-merge")
+    return want
+
+
+def ensure_ready_label(repo: str) -> None:
+    existing = {lab["name"] for lab in gh(["label", "list", "-R", repo, "--limit", "200", "--json", "name"])}
+    if "ready-to-merge" not in existing:
+        gh_mutate(
+            [
+                "label",
+                "create",
+                "ready-to-merge",
+                "-R",
+                repo,
+                "--color",
+                READY_COLOR,
+                "--description",
+                "Approved and required CI green; ready for a maintainer to merge",
+                "--force",
+            ]
+        )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo", default="mflux-community/mflux")
+    parser.add_argument("--pr", type=int, default=None, help="reconcile only this PR")
+    parser.add_argument("--apply", action="store_true", help="write labels (default: dry-run)")
+    args = parser.parse_args()
+
+    fields = "number,title,state,labels,reviewDecision,isDraft,statusCheckRollup"
+    if args.pr:
+        prs = [gh(["pr", "view", str(args.pr), "-R", args.repo, "--json", fields])]
+    else:
+        prs = gh(["pr", "list", "-R", args.repo, "--state", "open", "--limit", "1000", "--json", fields]) or []
+        # Also clear stale managed labels left on closed/merged PRs.
+        seen = {p["number"] for p in prs}
+        for label in sorted(MANAGED):
+            closed = (
+                gh(
+                    [
+                        "pr",
+                        "list",
+                        "-R",
+                        args.repo,
+                        "--state",
+                        "closed",
+                        "--label",
+                        label,
+                        "--limit",
+                        "1000",
+                        "--json",
+                        fields,
+                    ]
+                )
+                or []
+            )
+            for p in closed:
+                if p["number"] not in seen:
+                    seen.add(p["number"])
+                    prs.append(p)
+
+    if args.apply:
+        ensure_ready_label(args.repo)
+
+    changed = 0
+    for pr in prs:
+        current = {lab["name"] for lab in pr.get("labels", [])} & MANAGED
+        want = desired_labels(pr)
+        add, remove = want - current, current - want
+        if not add and not remove:
+            continue
+        changed += 1
+        plan = f"#{pr['number']}: +{sorted(add) or '[]'} -{sorted(remove) or '[]'}"
+        if not args.apply:
+            print(f"[dry-run] {plan}")
+            continue
+        cmd = ["pr", "edit", str(pr["number"]), "-R", args.repo]
+        for label in sorted(add):
+            cmd += ["--add-label", label]
+        for label in sorted(remove):
+            cmd += ["--remove-label", label]
+        gh_mutate(cmd)
+        print(f"[applied] {plan}")
+
+    verb = "would change" if not args.apply else "changed"
+    print(f"{verb} {changed} of {len(prs)} PR(s)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
