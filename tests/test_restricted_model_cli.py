@@ -22,6 +22,7 @@ from mflux.models.fibo2.cli import fibo2_edit_generate, fibo2_generate
 from mflux.models.flux2.cli import flux2_edit_generate, flux2_generate
 from mflux.models.flux3.cli import flux3_edit_generate, flux3_generate
 from mflux.models.ideogram4.cli import ideogram4_generate
+from mflux.models.ideogram4_6.cli import ideogram4_6_edit_generate, ideogram4_6_generate
 from mflux.models.iris.cli import iris_generate
 from mflux.models.krea2.cli import krea2_controlnet_generate, krea2_generate
 from mflux.models.lens.cli import lens_generate
@@ -60,6 +61,9 @@ CLI_MODELS = [
         ("--image-paths", "ref.png"),
     ),
     (ideogram4_generate, "ideogram-4-fp8", "dev", (), ()),
+    # Ideogram 4 and 4.6 are different networks: each command rejects the other's names
+    (ideogram4_6_generate, "ideogram-4.6-dev", "ideogram4", (), ()),
+    (ideogram4_6_edit_generate, "ideogram-4.6-dev", "ideogram-4-fp8", (), ("--image-paths", "ref.png")),
     (z_image_generate, "z-image", "dev", z_image_generate.FAMILY_MODELS, ()),
     (flux2_generate, "flux2-klein-4b", "dev", flux2_generate.FAMILY_MODELS, ()),
     (

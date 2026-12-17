@@ -25,6 +25,7 @@ from mflux.models.flux2.variants.txt2img.flux2_klein import Flux2Klein
 from mflux.models.flux3.variants.txt2img.flux3_klein import Flux3Klein
 from mflux.models.ideogram4.variants.txt2img.ideogram4 import Ideogram4
 from mflux.models.ideogram4.weights.ideogram4_weight_definition import Ideogram4WeightDefinition
+from mflux.models.ideogram4_6.variants.txt2img.ideogram4_6 import Ideogram46
 from mflux.models.iris.variants.txt2img.iris import Iris
 from mflux.models.krea2.variants.txt2img.krea2 import Krea2
 from mflux.models.ming_image import MingImage
@@ -77,6 +78,8 @@ MODEL_CLASSES: dict[str, type] = {
     "flux3-image-klein": Flux3Klein,
     "flux3-image-klein-base": Flux3Klein,
     "ideogram-4-fp8": Ideogram4,
+    # One Ideogram 4.6 checkpoint does text-to-image and editing; both classes load the same components.
+    "ideogram-4.6-dev": Ideogram46,
     "iris-3b-base": Iris,
     "iris-3b": Iris,
     "krea-2": Krea2,

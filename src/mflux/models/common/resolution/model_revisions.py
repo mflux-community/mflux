@@ -42,6 +42,7 @@ class ModelRevisions:
         "google/gemma-2-2b-it": "299a8560bedf22ed1c72a8a11e7dce4a7f9f51f8",
         "google/t5-v1_1-xxl": "3db67ab1af984cf10548a73467f0e5bca2aaaeb2",
         "ideogram-ai/ideogram-4-fp8": "ee79a7237b519f1402ceacf952f30c8a31ec5073",
+        "ideogram-ai/Ideogram-4.6-dev": "3293483fef40536b15b2edbb9696ecb870432493",
         "inclusionAI/Ming-Image-0.1-Design": "208087ada1486931692c1896f38d4cd16ff3df82",
         "InstantX/FLUX.1-dev-Controlnet-Canny": "e7cee4b2afa335bf8f913f2b044764b1a1b01881",
         "jasperai/Flux.1-dev-Controlnet-Upscaler": "866bf7df8056351506e264551a37a3035e571954",

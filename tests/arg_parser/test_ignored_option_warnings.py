@@ -1,12 +1,14 @@
 import sys
 import warnings
 
+import PIL.Image
 import pytest
 
 from mflux.cli.parser.parsers import CommandLineParser
 from mflux.models.flux.cli import flux_generate
 from mflux.models.flux3.cli import flux3_edit_generate, flux3_generate
 from mflux.models.ideogram4.cli import ideogram4_generate
+from mflux.models.ideogram4_6.cli import ideogram4_6_edit_generate, ideogram4_6_generate
 from mflux.models.z_image.cli import z_image_generate, z_image_turbo_generate
 
 
@@ -174,3 +176,54 @@ def test_flux3_warns_about_guidance_only_for_the_distilled_checkpoint(monkeypatc
     base = _run_main(monkeypatch, module, symbol, [*argv, "--model", "flux3-image-klein-base"])
     assert any("--guidance is ignored" in m for m in distilled)
     assert base == []
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    ("module", "symbol", "extra"),
+    [
+        (ideogram4_6_generate, "Ideogram46", []),
+        (ideogram4_6_edit_generate, "Ideogram46Edit", ["--image-paths", "a.png"]),
+    ],
+    ids=["ideogram4.6", "ideogram4.6-edit"],
+)
+def test_ideogram_4_6_warns_about_guidance_and_scheduler_and_not_about_steps(
+    monkeypatch, tmp_path, module, symbol, extra
+):
+    # The edit command checks its reference image before it loads the model.
+    PIL.Image.new("RGB", (512, 512)).save(tmp_path / "a.png")
+    monkeypatch.chdir(tmp_path)
+    argv = ["--prompt", "x", *extra, "--guidance", "3.5", "--scheduler", "linear", "--steps", "8"]
+    messages = _run_main(monkeypatch, module, symbol, argv)
+    assert any("--guidance is ignored" in m for m in messages)
+    assert any("--scheduler is ignored" in m for m in messages)
+    assert not any("--steps" in m for m in messages)
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    ("module", "extra"),
+    [(ideogram4_6_generate, []), (ideogram4_6_edit_generate, ["--image-paths", "a.png"])],
+    ids=["ideogram4.6", "ideogram4.6-edit"],
+)
+def test_ideogram_4_6_exits_on_a_negative_prompt(monkeypatch, capsys, module, extra):
+    monkeypatch.setattr(sys, "argv", ["prog", "--prompt", "x", *extra, "--negative-prompt", "blurry"])
+    with pytest.raises(SystemExit) as exit_info:
+        module.main()
+    assert exit_info.value.code == 2
+    assert "--negative-prompt is not supported for Ideogram 4.6" in capsys.readouterr().err
+
+
+@pytest.mark.fast
+def test_ideogram_4_6_says_that_vae_tiling_changes_nothing_or_only_the_encode(monkeypatch, tmp_path):
+    PIL.Image.new("RGB", (512, 512)).save(tmp_path / "a.png")
+    monkeypatch.chdir(tmp_path)
+    generate = _run_main(monkeypatch, ideogram4_6_generate, "Ideogram46", ["--prompt", "x", "--vae-tiling"])
+    edit = _run_main(
+        monkeypatch,
+        ideogram4_6_edit_generate,
+        "Ideogram46Edit",
+        ["--prompt", "x", "--image-paths", "a.png", "--vae-tiling"],
+    )
+    assert any("--vae-tiling is ignored" in m for m in generate)
+    assert any("change only the encode of an input image" in m for m in edit)
