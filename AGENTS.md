@@ -10,7 +10,7 @@ Entry point for coding agents. Repo standards, setup, and the PR workflow live i
   `just typecheck`, `just test-fast`, `just test`). Use `uv` for dependency management
   and running Python.
 - Before opening a PR, all of these must pass — they mirror CI: `just lint`,
-  `just format` (or `pre-commit run -a`), `just typecheck` (ty), `just lint-justfile`,
+  `just format` (it changes files, so commit the result), `just typecheck` (ty), `just lint-justfile`,
   and `just test-fast` → `just test`.
 - Golden images (`tests/resources/reference_*.png`): never regenerate or update them
   unless explicitly asked. A golden mismatch is a signal to report, not overwrite.

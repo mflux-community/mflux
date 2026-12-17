@@ -17,8 +17,8 @@ the entry point for coding agents.
 
 - macOS arm64 (Apple Silicon) or arm64 Linux. The justfile refuses other
   architectures.
-- [`just`](https://github.com/casey/just) ≥ 1.50 (`brew install just`) and
-  [`uv`](https://docs.astral.sh/uv/). All repo workflows run through the
+- [`just`](https://github.com/casey/just) (`brew install just`) and
+  [`uv`](https://docs.astral.sh/uv/). CI uses just 1.58.0. All repo workflows run through the
   justfile; bare `just` lists every recipe. See
   [`JUSTFILE.md`](JUSTFILE.md) for the full recipe guide.
 - `just install` creates `.venv`, synchronizes the locked dependencies, and
@@ -31,7 +31,7 @@ workflow in `.github/workflows/tests.yml`:
 
 | Check | Command |
 | --- | --- |
-| Ruff lint + format | `just lint` and `just format` (or `pre-commit run -a` via `just check`) |
+| Ruff lint + format | `just lint` (no file changes). `just format` changes files, so commit its result. `just check` runs `pre-commit run --all-files`. |
 | Type checker (ty) | `just typecheck` |
 | Justfile formatting | `just lint-justfile` (fix with `just fmt-justfile`) |
 | Tests | `just test-fast` first, then `just test` |
