@@ -1,11 +1,34 @@
 # Agent notes (mflux)
 
-Primary guidance for agents lives in:
+Entry point for coding agents. Repo standards, setup, and the PR workflow live in
+`CONTRIBUTING.md` (human + agent guide); the detailed agent rules live in
+`.cursor/rules/RULE.md`. Read both before making changes.
 
-- `.cursor/rules/RULE.md`
+## Repo standards digest
+
+- All workflows run through the justfile (`just install`, `just lint`, `just format`,
+  `just typecheck`, `just test-fast`, `just test`). Use `uv` for dependency management
+  and running Python.
+- Before opening a PR, all of these must pass — they mirror CI: `just lint`,
+  `just format` (it changes files, so commit the result), `just typecheck` (ty), `just lint-justfile`,
+  and `just test-fast` → `just test`.
+- Golden images (`tests/resources/reference_*.png`): never regenerate or update them
+  unless explicitly asked. A golden mismatch is a signal to report, not overwrite.
+- Keep `MFLUX_PRESERVE_TEST_OUTPUT=1` on test runs (the justfile recipes already do).
+- Every PR must carry a complete fenced ```` ```release-note ```` block in its body;
+  CI fails the PR without it. Fill the PR template's What / Checklist / Verification
+  sections too.
+- Code style: no docstrings; type hints on public APIs; prefer shared abstractions
+  (`CommandLineParser`, `ModelConfig`, `CallbackManager`) over model-specific paths;
+  thin CLI entrypoints; README examples are part of the API contract.
+- Never push or force-push without explicit approval for each push.
 
 <!-- gitnexus:start -->
-# GitNexus — Code Intelligence
+# GitNexus — Code Intelligence (if indexed)
+
+The GitNexus tools below apply when the repo is indexed. A fresh clone has no index
+(`.gitnexus` is gitignored); bootstrap with `bunx gitnexus@latest analyze` only when
+you need graph analysis.
 
 This project is indexed by GitNexus as **mflux** (8479 symbols, 19884 relationships, 674 execution flows).
 
