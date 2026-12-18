@@ -32,6 +32,9 @@ class _Ideogram46Core(nn.Module):
         quantize: int | None = None,
         model_path: str | None = None,
         model_config: ModelConfig | None = None,
+        lora_paths: list[str] | None = None,
+        lora_scales: list[float] | None = None,
+        bake_lora: bool = True,
     ):
         super().__init__()
         Ideogram46Initializer.init(
@@ -39,6 +42,9 @@ class _Ideogram46Core(nn.Module):
             quantize=quantize,
             model_path=model_path,
             model_config=model_config or ModelConfig.ideogram4_6_dev(),
+            lora_paths=lora_paths,
+            lora_scales=lora_scales,
+            bake_lora=bake_lora,
         )
 
     def save_model(self, base_path: str) -> None:
@@ -135,6 +141,8 @@ class _Ideogram46Core(nn.Module):
             prompt=prompt,
             quantization=self.bits,
             image_paths=image_paths,
+            lora_paths=self.lora_paths,
+            lora_scales=self.lora_scales,
             generation_time=time_steps.format_dict["elapsed"],
             generation_parameters=VAEDecodeOptions.generation_parameters(self),
         )

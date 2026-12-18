@@ -103,6 +103,15 @@ class LoRALoader:
                 raise ValueError(f"DoRA with LoRA matrices is not supported: {key}")
 
     @staticmethod
+    def reject_peft_dora(weights: dict) -> None:
+        # DoRA in the LyCORIS/ComfyUI spelling (a .dora_scale next to the LoRA matrices) is
+        # applied. PEFT's lora_magnitude_vector is not mapped by any model yet, and dropping it
+        # would load the adapter without its magnitudes.
+        for key in weights:
+            if "lora_magnitude_vector" in key.split("."):
+                raise ValueError(f"DoRA in the PEFT layout (lora_magnitude_vector) is not supported: {key}")
+
+    @staticmethod
     def _apply_single_lora(
         transformer: nn.Module,
         lora_file: str,
@@ -126,7 +135,7 @@ class LoRALoader:
         except (FileNotFoundError, ValueError, RuntimeError) as e:
             raise ValueError(f"Failed to load LoRA file {lora_file}: {e}") from e
 
-        LoRALoader.reject_dora(weights)
+        LoRALoader.reject_peft_dora(weights)
 
         # Build pattern mappings from LoRATargets
         pattern_mappings = LoRALoader._build_pattern_mappings(lora_mapping)
@@ -204,6 +213,21 @@ class LoRALoader:
                 for pattern in target.possible_up_patterns
             )
 
+            # DoRA magnitudes sit next to lora_B and share its output rows, so a fused
+            # target splits them with lora_B's transform.
+            explicit = set(target.possible_dora_scale_patterns)
+            mappings.extend(
+                PatternMatch(
+                    source_pattern=dora_pattern,
+                    target_path=target.model_path,
+                    matrix_name="dora_scale",
+                    transpose=False,
+                    transform=target.up_transform,
+                )
+                for dora_pattern in LoRALoader._dora_patterns_beside(target.possible_up_patterns)
+                if dora_pattern not in explicit
+            )
+
             # Add down weight patterns (lora_A)
             mappings.extend(
                 PatternMatch(
@@ -261,6 +285,18 @@ class LoRALoader:
             )
 
         return mappings
+
+    @staticmethod
+    def _dora_patterns_beside(up_patterns: list[str]) -> list[str]:
+        patterns: list[str] = []
+        for pattern in up_patterns:
+            for suffix in (".lora_B.weight", ".lora_up.weight", ".lora.up.weight", ".lora_B", ".lora_up"):
+                if pattern.endswith(suffix):
+                    dora_pattern = f"{pattern[: -len(suffix)]}.dora_scale"
+                    if dora_pattern not in patterns:
+                        patterns.append(dora_pattern)
+                    break
+        return patterns
 
     @staticmethod
     def _lokr_factor_pattern_matches(
@@ -512,6 +548,15 @@ class LoRALoader:
         # Values are already transformed and transposed
         lora_A = lora_data["lora_A"]
         lora_B = lora_data["lora_B"]
+        dora_scale = lora_data.get("dora_scale")
+        if dora_scale is not None:
+            if role == "train":
+                raise ValueError(f"Resuming training from a DoRA adapter is not supported ({target_path})")
+            if dora_scale.size != lora_B.shape[1]:
+                print(
+                    f"❌ DoRA magnitude at {target_path} has {dora_scale.size} values for {lora_B.shape[1]} output rows"
+                )
+                return False
 
         # Handle alpha scaling
         alpha_scale = 1.0
@@ -543,6 +588,7 @@ class LoRALoader:
                 lora_layer._mflux_lora_role = role
                 lora_layer.lora_A = lora_A
                 lora_layer.lora_B = lora_B
+                lora_layer.dora_scale = dora_scale
                 if fold_alpha:
                     lora_layer.lora_B = lora_layer.lora_B * alpha_scale
                 fused_layer = FusedLoRALinear(base_linear=current_module.linear, loras=[current_module, lora_layer])
@@ -555,6 +601,7 @@ class LoRALoader:
                 lora_layer._mflux_lora_role = role
                 lora_layer.lora_A = lora_A
                 lora_layer.lora_B = lora_B
+                lora_layer.dora_scale = dora_scale
                 if fold_alpha:
                     lora_layer.lora_B = lora_layer.lora_B * alpha_scale
                 fused_layer = FusedLoRALinear(
@@ -567,6 +614,7 @@ class LoRALoader:
                 lora_layer._mflux_lora_role = role
                 lora_layer.lora_A = lora_A
                 lora_layer.lora_B = lora_B
+                lora_layer.dora_scale = dora_scale
                 if fold_alpha:
                     lora_layer.lora_B = lora_layer.lora_B * alpha_scale
                 replacement_layer = lora_layer

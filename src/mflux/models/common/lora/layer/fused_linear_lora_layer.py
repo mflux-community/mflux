@@ -15,16 +15,13 @@ class FusedLoRALinear(nn.Module):
     def __call__(self, x):
         base_out = self.base_linear(x)
 
-        if any(isinstance(lora, LoKrLinear) and lora.dora_scale is not None for lora in self.loras):
+        if any(lora.dora_scale is not None for lora in self.loras):
+            # DoRA is a function of the weight it lands on, so each adapter sees the ones before it.
             base_weight = self._dense_base_weight()
             current_weight = base_weight
             for lora in self.loras:
-                if isinstance(lora, LoRALinear):
-                    delta = mx.transpose(mx.matmul(lora.lora_A, lora.lora_B))
-                    current_weight = current_weight + lora.scale * delta.astype(current_weight.dtype)
-                elif isinstance(lora, LoKrLinear):
-                    delta = lora.delta_weight(base_weight=current_weight)
-                    current_weight = current_weight + lora.scale * delta.astype(current_weight.dtype)
+                delta = lora.delta_weight(base_weight=current_weight)
+                current_weight = current_weight + lora.scale * delta.astype(current_weight.dtype)
 
             return base_out + mx.matmul(x, (current_weight - base_weight).astype(x.dtype).T)
 
