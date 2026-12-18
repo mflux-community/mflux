@@ -1,4 +1,5 @@
 import inspect
+from collections.abc import Callable
 
 import mlx.core as mx
 import numpy as np
@@ -49,10 +50,12 @@ class QwenImage21TextEncoder(nn.Module):
         image_grid_thw: mx.array | None = None,
         max_new_tokens: int = 64,
         stop_token_ids: tuple[int, ...] = (151645, 151643),
+        pick: Callable[[mx.array], int] | None = None,
     ) -> list[int]:
         # Greedy decoding with the Qwen3-VL the prompt encoder already holds (its lm_head
         # is untied): one vision+prompt prefill into per-layer KV caches, then single-token
         # steps. Deepstack injects during the prefill exactly as in __call__.
+        # pick, when given, chooses each token from the logits instead of the argmax (sampling).
         if not self.has_generation_head:
             raise RuntimeError("This checkpoint has no text-encoder lm_head; re-save it from the official weights.")
         model = self.language_model
@@ -79,7 +82,8 @@ class QwenImage21TextEncoder(nn.Module):
         position = int(np.asarray(positions).max()) + 1
         generated: list[int] = []
         for _ in range(max_new_tokens):
-            next_id = int(mx.argmax(self.lm_head(model.norm(hidden[:, -1]))[0]).item())
+            logits = self.lm_head(model.norm(hidden[:, -1]))[0]
+            next_id = int(mx.argmax(logits).item()) if pick is None else pick(logits)
             if next_id in stop_token_ids:
                 break
             generated.append(next_id)
