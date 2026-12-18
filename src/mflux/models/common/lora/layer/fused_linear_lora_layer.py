@@ -17,11 +17,12 @@ class FusedLoRALinear(nn.Module):
 
         if any(lora.dora_scale is not None for lora in self.loras):
             # DoRA is a function of the weight it lands on, so each adapter sees the ones before it.
-            base_weight = self._dense_base_weight()
+            # In float32: a bf16 sum would round every update to the base weight's own grid.
+            base_weight = self._dense_base_weight().astype(mx.float32)
             current_weight = base_weight
             for lora in self.loras:
                 delta = lora.delta_weight(base_weight=current_weight)
-                current_weight = current_weight + lora.scale * delta.astype(current_weight.dtype)
+                current_weight = current_weight + lora.scale * delta.astype(mx.float32)
 
             return base_out + mx.matmul(x, (current_weight - base_weight).astype(x.dtype).T)
 

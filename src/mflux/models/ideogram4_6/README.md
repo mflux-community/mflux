@@ -110,12 +110,12 @@ The two Ideogram 4.6 commands load a saved model from any directory. `mflux-chec
 
 ## LoRA
 
-Both commands take `--lora-paths` and `--lora-scales`:
+Both commands take `--lora PATH [SCALE]`, repeatable:
 
 ```sh
 mflux-generate-ideogram4.6 \
   --prompt 'cel-shaded anime style illustration of a girl with a red umbrella at a rainy train station' \
-  --lora-paths ideogram4.6-anime-classic-hd.safetensors \
+  --lora ideogram4.6-anime-classic-hd.safetensors 1.0 \
   --seed 3
 ```
 

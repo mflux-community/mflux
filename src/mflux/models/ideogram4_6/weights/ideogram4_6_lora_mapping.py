@@ -69,8 +69,8 @@ class Ideogram46LoRAMapping(LoRAMapping):
         bases = [f"{prefix}{name}" for name in names for prefix in _PREFIXES]
         return LoRATarget(
             model_path=model_path,
-            possible_up_patterns=[f"{base}.lora_B.weight" for base in bases],
-            possible_down_patterns=[f"{base}.lora_A.weight" for base in bases],
+            possible_up_patterns=[f"{base}.{up}.weight" for base in bases for up in ("lora_B", "lora_up")],
+            possible_down_patterns=[f"{base}.{down}.weight" for base in bases for down in ("lora_A", "lora_down")],
             possible_alpha_patterns=[f"{base}.alpha" for base in bases],
             up_transform=up_transform,
         )
