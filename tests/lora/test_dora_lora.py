@@ -143,19 +143,26 @@ def test_a_one_dimensional_magnitude_on_a_fused_target_is_split_like_lora_b(tmp_
 
 
 def test_a_magnitude_whose_layer_loaded_without_it_is_a_load_error(tmp_path):
-    # proj.lora_B.default.weight is not a spelling the mapping above knows for the magnitude's layer
+    # A mapping spelling its up matrix in a way no magnitude pattern is derived from
+    mapping = [
+        LoRATarget(
+            model_path="proj",
+            possible_up_patterns=["proj.up_matrix"],
+            possible_down_patterns=["proj.down_matrix"],
+        )
+    ]
     adapter = tmp_path / "dora.safetensors"
     mx.save_safetensors(
         str(adapter),
         {
-            "proj.lora_A.weight": mx.ones((RANK, IN)),
-            "proj.lora_B.weight": mx.ones((OUT, RANK)),
-            "proj.extra.dora_scale": mx.ones((OUT, 1)),
+            "proj.down_matrix": mx.ones((RANK, IN)),
+            "proj.up_matrix": mx.ones((OUT, RANK)),
+            "proj.dora_scale": mx.ones((OUT, 1)),
         },
     )
     model = _model(np.ones((OUT, IN), dtype=np.float32))
     with pytest.raises(ValueError, match="DoRA magnitudes"):
-        LoRALoader.load_and_apply_lora(_mapping(), model, [str(adapter)], [1.0])
+        LoRALoader.load_and_apply_lora(mapping, model, [str(adapter)], [1.0])
 
 
 def test_a_magnitude_for_a_layer_this_model_lacks_is_only_a_warning(tmp_path):
