@@ -64,8 +64,10 @@ class _Ideogram46Core(nn.Module):
         width: int,
         references: list[PIL.Image.Image] | None = None,
         image_paths: list[Path | str] | None = None,
+        original_prompt: str | None = None,
     ) -> GeneratedImage:
         # Shared by the txt2img and edit variants: references are the prepared reference images (None for txt2img).
+        # original_prompt is what the user wrote when prompt is its magic prompt rewrite; it is only recorded.
         Ideogram46LatentCreator.validate_dimensions(width=width, height=height)
         num_steps = Ideogram46Scheduler.NUM_STEPS if num_inference_steps is None else num_inference_steps
         config = Config(
@@ -144,7 +146,10 @@ class _Ideogram46Core(nn.Module):
             lora_paths=self.lora_paths,
             lora_scales=self.lora_scales,
             generation_time=time_steps.format_dict["elapsed"],
-            generation_parameters=VAEDecodeOptions.generation_parameters(self),
+            generation_parameters={
+                **VAEDecodeOptions.generation_parameters(self),
+                **({} if original_prompt is None else {"original_prompt": original_prompt}),
+            },
         )
 
     def _embed_prompt(self, prompt: str, inputs: dict[str, Any]) -> mx.array:
