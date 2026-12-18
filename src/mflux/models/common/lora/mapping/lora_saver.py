@@ -26,7 +26,9 @@ class LoRASaver:
             fused = isinstance(layer, FusedLoRALinear)
             base = layer.base_linear if fused else layer.linear
             adapters = layer.loras if fused else [layer]
-            measured = kept is not None and all(isinstance(adapter, LoRALinear) for adapter in adapters)
+            measured = kept is not None and all(
+                isinstance(adapter, LoRALinear) and adapter.dora_scale is None for adapter in adapters
+            )
             before = dense_weight(base, dtype=mx.float32) if measured else None
             source = LoRASaver._stored_weight(dense_weights, path) if dense_weights is not None else None
             folded = LoRASaver._fold_before_quantizing(base, adapters, source, path=path)
@@ -116,9 +118,11 @@ class LoRASaver:
         path: str = "",
         upgraded: list[str] | None = None,
     ) -> nn.Module:
-        return LoRASaver._bake_delta_into_linear(
-            base_linear, LoRASaver._lora_delta(lora_layer), path=path, upgraded=upgraded
-        )
+        if lora_layer.dora_scale is not None:
+            delta = lora_layer.scale * lora_layer.delta_weight(base_weight=dense_weight(base_linear))
+        else:
+            delta = LoRASaver._lora_delta(lora_layer)
+        return LoRASaver._bake_delta_into_linear(base_linear, delta, path=path, upgraded=upgraded)
 
     @staticmethod
     def _lora_delta(lora_layer: LoRALinear, dtype: mx.Dtype | None = None) -> mx.array:
@@ -199,8 +203,8 @@ class LoRASaver:
         at = f" at {path}" if path else ""
         merged = source.astype(mx.float32)
         for adapter in adapters:
-            if isinstance(adapter, LoKrLinear):
-                # A DoRA-scaled LoKr is a function of the weight it lands on, so each adapter
+            if isinstance(adapter, LoKrLinear) or adapter.dora_scale is not None:
+                # A DoRA-scaled LoKr or LoRA is a function of the weight it lands on, so each adapter
                 # sees the sum of the ones before it. The product is taken in float32 for the
                 # same reason as the LoRA factors below.
                 delta = adapter.scale * adapter.delta_weight(base_weight=merged, dtype=mx.float32)
