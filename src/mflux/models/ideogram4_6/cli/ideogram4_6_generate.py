@@ -1,6 +1,7 @@
 from argparse import Namespace
 
 from mflux.callbacks.callback_manager import CallbackManager
+from mflux.callbacks.shutdown_state import ShutdownState
 from mflux.cli.graceful_shutdown import GracefulShutdown
 from mflux.cli.parser.parsers import CommandLineParser, lora_init_kwargs_from_args
 from mflux.models.common.config.model_config import ModelConfig
@@ -94,9 +95,10 @@ def main():
         parser.error(str(error))
     CommandLineParser.warn_ignored_options(IGNORED_OPTIONS)
 
-    # With --magic-prompt the prompt is read once: the caption belongs to that text for every seed.
-    typed = PromptUtil.read_prompt(args)
-    caption = Ideogram46Command.magic_prompt(args, typed)
+    # With --magic-prompt the prompt is read once, here: the caption belongs to that text for every seed.
+    # Without it the seed loop does all the reading, and stdin can be read only once.
+    typed = PromptUtil.read_prompt(args) if args.magic_prompt else None
+    caption = Ideogram46Command.magic_prompt(args, typed) if typed is not None else None
     model = Ideogram46Command.load(args)
 
     memory_saver = CallbackManager.register_callbacks(
@@ -107,9 +109,9 @@ def main():
 
     try:
         for seed in args.seed:
-            # Read on every pass: this is also where a requested stop ends the run.
-            prompt = PromptUtil.read_prompt(args)
-            image = Ideogram46Command.generate(model, args, seed, typed if caption else prompt, caption)
+            ShutdownState.raise_if_requested()  # A stop during the last seed's save ends here.
+            prompt = typed if typed is not None else PromptUtil.read_prompt(args)
+            image = Ideogram46Command.generate(model, args, seed, prompt, caption)
             image.save(path=args.output.format(seed=seed), export_json_metadata=args.metadata)
     except (StopImageGenerationException, PromptFileReadError) as exc:
         print(exc)

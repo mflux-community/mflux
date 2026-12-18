@@ -5,6 +5,7 @@ from pathlib import Path
 
 import mlx.core as mx
 import numpy as np
+from huggingface_hub import snapshot_download
 from mlx import nn
 from mlx.utils import tree_unflatten
 from PIL import Image
@@ -12,6 +13,7 @@ from transformers import AutoTokenizer
 
 from mflux.models.common.config import ModelConfig
 from mflux.models.common.lora.layer.linear_lora_layer import LoRALinear
+from mflux.models.common.resolution.model_revisions import ModelRevisions
 from mflux.models.common.resolution.path_resolution import PathResolution
 from mflux.models.common_models.qwen3_vl.qwen3_vl_multimodal import Qwen3VLMultimodal
 from mflux.models.common_models.qwen3_vl.qwen3_vl_processor import Qwen3VLProcessor
@@ -28,6 +30,16 @@ class Ideogram46MagicPrompt:
     LORA_SUBDIR = "magic_prompt_lora"
     ADAPTER_KEY_PREFIX = "base_model.model.model."
     MAX_NEW_TOKENS = 4096
+    LORA_FILES = (
+        "adapter_config.json",
+        "adapter_model.safetensors",
+        "lm_head.safetensors",
+        "system_prompts.json",
+        "generation_config.json",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "chat_template.jinja",
+    )
     DOWNLOAD_PATTERNS = ["text_encoder/*.safetensors", "text_encoder/*.json", f"{LORA_SUBDIR}/*"]
 
     def __init__(
@@ -55,18 +67,39 @@ class Ideogram46MagicPrompt:
         # vision tower, the output head and the adapter. The rewrite then reads the original repo.
         if model_path is not None:
             local = Path(model_path).expanduser()
-            if (local / Ideogram46MagicPrompt.LORA_SUBDIR / "adapter_model.safetensors").is_file():
+            if not Ideogram46MagicPrompt.missing_files(local):
                 return local
-        patterns = Ideogram46MagicPrompt.DOWNLOAD_PATTERNS
-        if PathResolution._find_complete_cached_snapshot(model_config.model_name, patterns) is None:
-            print(
-                f"The magic prompt needs text_encoder/ and {Ideogram46MagicPrompt.LORA_SUBDIR}/ of "
-                f"{model_config.model_name} (about 18 GB), which are not in the Hugging Face cache yet. Downloading."
+        # The cache is checked here, file by file: a snapshot that image generation downloaded has
+        # text_encoder/ but not magic_prompt_lora/, and PathResolution would take it as complete.
+        repo = model_config.model_name
+        for snapshot in PathResolution._cached_snapshots(repo):
+            if not Ideogram46MagicPrompt.missing_files(snapshot):
+                return snapshot
+        print(
+            f"The magic prompt needs text_encoder/ and {Ideogram46MagicPrompt.LORA_SUBDIR}/ of {repo} "
+            "(about 18 GB), and the Hugging Face cache does not have all of them yet. Downloading."
+        )
+        root = Path(
+            snapshot_download(
+                repo_id=repo,
+                allow_patterns=Ideogram46MagicPrompt.DOWNLOAD_PATTERNS,
+                revision=ModelRevisions.get(repo),
             )
-        root = PathResolution.resolve(model_config.model_name, patterns)
-        if root is None:
-            raise ValueError("No Ideogram 4.6 repository to read the magic prompt from.")
+        )
+        missing = Ideogram46MagicPrompt.missing_files(root)
+        if missing:
+            raise FileNotFoundError(f"{repo} has no {', '.join(missing)}: the magic prompt cannot load.")
         return root
+
+    @staticmethod
+    def missing_files(root: Path) -> list[str]:
+        # What the rewrite reads and root does not have. A broken link in the cache counts as missing.
+        lora = Ideogram46MagicPrompt.LORA_SUBDIR
+        names = ["text_encoder/config.json", *(f"{lora}/{name}" for name in Ideogram46MagicPrompt.LORA_FILES)]
+        missing = [name for name in names if not (root / name).is_file()]
+        if not any(file.is_file() for file in (root / "text_encoder").glob("*.safetensors")):
+            missing.append("text_encoder/*.safetensors")
+        return missing
 
     def expand(
         self,

@@ -286,28 +286,80 @@ def test_an_adapter_that_does_not_fit_the_text_encoder_is_a_load_error(tmp_path)
         Ideogram46MagicPrompt._load_llm(tmp_path, tmp_path / "magic_prompt_lora", quantize=None)
 
 
-def test_a_local_copy_of_the_repository_is_read_and_a_saved_checkpoint_falls_back_to_the_repository(
-    tmp_path, monkeypatch
-):
-    from mflux.models.common.config import ModelConfig
-    from mflux.models.common.resolution.path_resolution import PathResolution
+class _Repository:
+    @staticmethod
+    def write(root: Path, without: tuple[str, ...] = ()) -> Path:
+        # The files the rewrite reads, empty: enough for the resolver.
+        names = ["text_encoder/config.json", "text_encoder/model.safetensors"]
+        names += [f"magic_prompt_lora/{name}" for name in Ideogram46MagicPrompt.LORA_FILES]
+        for name in names:
+            if name not in without:
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).touch()
+        return root
 
-    original = tmp_path / "original"
-    (original / "magic_prompt_lora").mkdir(parents=True)
-    (original / "magic_prompt_lora" / "adapter_model.safetensors").touch()
+    @staticmethod
+    def patch_hub(monkeypatch, snapshots: list[Path], downloaded: Path | None = None) -> list[dict]:
+        from mflux.models.common.resolution.path_resolution import PathResolution
+        from mflux.models.ideogram4_6.magic_prompt import magic_prompt
+
+        downloads = []
+        monkeypatch.setattr(PathResolution, "_cached_snapshots", lambda repo: snapshots)
+        monkeypatch.setattr(
+            magic_prompt, "snapshot_download", lambda **kwargs: downloads.append(kwargs) or str(downloaded)
+        )
+        return downloads
+
+
+def test_a_local_copy_of_the_repository_is_read_and_a_saved_checkpoint_falls_back_to_the_cache(tmp_path, monkeypatch):
+    from mflux.models.common.config import ModelConfig
+
+    original = _Repository.write(tmp_path / "original")
+    cached = _Repository.write(tmp_path / "cached")
     saved = tmp_path / "saved"
     (saved / "text_encoder").mkdir(parents=True)
-    asked = []
-    monkeypatch.setattr(PathResolution, "_find_complete_cached_snapshot", lambda *args, **kwargs: tmp_path)
-    monkeypatch.setattr(PathResolution, "resolve", lambda path, patterns: asked.append((path, patterns)) or tmp_path)
+    downloads = _Repository.patch_hub(monkeypatch, [cached])
     config = ModelConfig.ideogram4_6_dev()
 
     assert Ideogram46MagicPrompt.resolve_root(str(original), config) == original
-    assert asked == []
-    assert Ideogram46MagicPrompt.resolve_root(str(saved), config) == tmp_path
-    assert Ideogram46MagicPrompt.resolve_root(None, config) == tmp_path
-    assert [path for path, _ in asked] == [config.model_name] * 2
-    assert "magic_prompt_lora/*" in asked[0][1] and "text_encoder/*.safetensors" in asked[0][1]
+    assert Ideogram46MagicPrompt.resolve_root(str(saved), config) == cached
+    assert Ideogram46MagicPrompt.resolve_root(None, config) == cached
+    assert downloads == []
+
+
+@pytest.mark.parametrize(
+    "absent",
+    [
+        tuple(f"magic_prompt_lora/{name}" for name in Ideogram46MagicPrompt.LORA_FILES),
+        ("magic_prompt_lora/lm_head.safetensors",),
+        ("magic_prompt_lora/system_prompts.json",),
+        ("text_encoder/model.safetensors",),
+    ],
+)
+def test_a_cached_snapshot_without_all_the_rewrite_files_is_downloaded_again(tmp_path, monkeypatch, capsys, absent):
+    # Image generation alone caches text_encoder/ and no magic_prompt_lora/.
+    from mflux.models.common.config import ModelConfig
+
+    partial = _Repository.write(tmp_path / "partial", without=absent)
+    complete = _Repository.write(tmp_path / "complete")
+    downloads = _Repository.patch_hub(monkeypatch, [partial], downloaded=complete)
+    config = ModelConfig.ideogram4_6_dev()
+
+    assert Ideogram46MagicPrompt.resolve_root(None, config) == complete
+    assert [download["repo_id"] for download in downloads] == [config.model_name]
+    assert "magic_prompt_lora/*" in downloads[0]["allow_patterns"]
+    assert "text_encoder/*.safetensors" in downloads[0]["allow_patterns"]
+    assert "Downloading" in capsys.readouterr().out
+
+
+def test_a_repository_that_does_not_ship_the_adapter_is_an_error_that_names_the_files(tmp_path, monkeypatch):
+    from mflux.models.common.config import ModelConfig
+
+    partial = _Repository.write(tmp_path / "partial", without=("magic_prompt_lora/adapter_model.safetensors",))
+    _Repository.patch_hub(monkeypatch, [], downloaded=partial)
+
+    with pytest.raises(FileNotFoundError, match="adapter_model.safetensors"):
+        Ideogram46MagicPrompt.resolve_root(None, ModelConfig.ideogram4_6_dev())
 
 
 def test_an_answer_that_fills_the_token_limit_is_an_error(monkeypatch):
@@ -454,3 +506,29 @@ def test_with_the_option_the_prompt_file_is_read_once_for_all_seeds(monkeypatch,
 
     assert [call["original_prompt"] for call in model.calls] == ["a fox", "a fox"]
     assert len([call for call in calls if call[0] == "expand"]) == 1
+
+
+@pytest.mark.parametrize("magic", [False, True])
+def test_a_prompt_from_stdin_reaches_the_first_seed(monkeypatch, tmp_path, magic):
+    # stdin can be read once: without the option the seed loop reads it, with it the rewrite does.
+    import io
+
+    calls = []
+    _Commands.fake_magic_prompt(monkeypatch, calls)
+    model = _Recorder()
+    model.generate_image = lambda **kwargs: (
+        model.calls.append(kwargs) or type("Image", (), {"save": lambda self, **kwargs: None})()
+    )
+    monkeypatch.setattr(ideogram4_6_generate.Ideogram46Command, "load", lambda args: model)
+    monkeypatch.setattr(ideogram4_6_generate.CallbackManager, "register_callbacks", lambda **kwargs: None)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("a piped fox"))
+    argv = ["mflux", "--prompt", "-", "--seed", "1", "--output", str(tmp_path / "out.png")]
+    monkeypatch.setattr(sys, "argv", [*argv, "--magic-prompt"] if magic else argv)
+
+    ideogram4_6_generate.main()
+
+    assert len(model.calls) == 1
+    if magic:
+        assert (model.calls[0]["prompt"], model.calls[0]["original_prompt"]) == ('{"caption":1}', "a piped fox")
+    else:
+        assert (model.calls[0]["prompt"], model.calls[0]["original_prompt"]) == ("a piped fox", None)
