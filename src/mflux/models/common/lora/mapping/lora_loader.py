@@ -552,9 +552,14 @@ class LoRALoader:
         if dora_scale is not None:
             if role == "train":
                 raise ValueError(f"Resuming training from a DoRA adapter is not supported ({target_path})")
-            if dora_scale.size != lora_B.shape[1]:
+            # One magnitude per output row, stored as (out, 1) or (out,). A (1, in) magnitude is
+            # per input column, which this layer does not apply; on a square layer its size alone
+            # would pass for the per-row one.
+            rows = dora_scale.shape[0] if dora_scale.ndim in (1, 2) else -1
+            if rows != lora_B.shape[1] or dora_scale.size != rows:
                 print(
-                    f"❌ DoRA magnitude at {target_path} has {dora_scale.size} values for {lora_B.shape[1]} output rows"
+                    f"❌ DoRA magnitude at {target_path} has shape {tuple(dora_scale.shape)}; "
+                    f"expected one value per output row ({lora_B.shape[1]}, 1)"
                 )
                 return False
 

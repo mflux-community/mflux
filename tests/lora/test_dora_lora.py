@@ -96,3 +96,21 @@ def test_peft_dora_is_still_rejected(tmp_path, magnitude_key):
     with pytest.raises(ValueError, match="PEFT layout"):
         LoRALoader.load_and_apply_lora(_mapping(), model, [str(adapter)], [1.0])
     assert isinstance(model.proj, nn.Linear)
+
+
+def test_per_column_dora_magnitude_on_a_square_layer_is_a_load_error(tmp_path):
+    # Same number of values as one per row, but laid out per input column
+    adapter = tmp_path / "dora.safetensors"
+    mx.save_safetensors(
+        str(adapter),
+        {
+            "proj.lora_A.weight": mx.ones((RANK, OUT)),
+            "proj.lora_B.weight": mx.ones((OUT, RANK)),
+            "proj.dora_scale": mx.ones((1, OUT)),
+        },
+    )
+    model = nn.Module()
+    model.proj = nn.Linear(OUT, OUT, bias=False)
+    with pytest.raises(ValueError, match="could not be applied"):
+        LoRALoader.load_and_apply_lora(_mapping(), model, [str(adapter)], [1.0])
+    assert isinstance(model.proj, nn.Linear)
