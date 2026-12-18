@@ -203,5 +203,6 @@ def test_dora_and_a_plain_lora_on_one_layer_without_baking_keep_the_whole_update
     after_dora = magnitude * merged / np.linalg.norm(merged, axis=1, keepdims=True)
     expected_delta = (after_dora - base) + up @ down
     x = np.eye(IN, dtype=np.float32)
-    actual_delta = (np.array(model.proj(mx.array(x).astype(mx.bfloat16)).astype(mx.float32)) - x @ base.T).T
+    # float32 input keeps the output in float32, so the check sees the update and not the bf16 output grid
+    actual_delta = (np.array(model.proj(mx.array(x))) - x @ base.T).T
     assert np.allclose(actual_delta, expected_delta, rtol=0.05, atol=2e-4)
