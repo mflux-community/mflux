@@ -135,9 +135,7 @@ def test_a_one_dimensional_magnitude_on_a_fused_target_is_split_like_lora_b(tmp_
             f"{prefix}.dora_scale": mx.arange(3 * IN, dtype=mx.float32) + 1,
         },
     )
-    LoRALoader.load_and_apply_lora(
-        Ideogram46LoRAMapping.get_mapping(), model, [str(adapter)], [1.0], bake_lora=False
-    )
+    LoRALoader.load_and_apply_lora(Ideogram46LoRAMapping.get_mapping(), model, [str(adapter)], [1.0], bake_lora=False)
     magnitudes = [getattr(block.attention, part).dora_scale.reshape(-1) for part in ("to_q", "to_k", "to_v")]
     assert [m.tolist() for m in magnitudes] == [list(range(1 + i * IN, 1 + (i + 1) * IN)) for i in range(3)]
 
@@ -189,7 +187,11 @@ def test_dora_and_a_plain_lora_on_one_layer_without_baking_keep_the_whole_update
     up = rng.standard_normal((OUT, RANK)).astype(np.float32) * 1e-3
     magnitude = np.linalg.norm(weight, axis=1, keepdims=True).astype(np.float32) * 1.001
     dora, plain = tmp_path / "dora.safetensors", tmp_path / "plain.safetensors"
-    factors = {"proj.lora_A.weight": mx.array(down), "proj.lora_B.weight": mx.array(up), "proj.alpha": mx.array(float(RANK))}
+    factors = {
+        "proj.lora_A.weight": mx.array(down),
+        "proj.lora_B.weight": mx.array(up),
+        "proj.alpha": mx.array(float(RANK)),
+    }
     mx.save_safetensors(str(dora), {**factors, "proj.dora_scale": mx.array(magnitude)})
     mx.save_safetensors(str(plain), factors)
     model = _model(weight)
