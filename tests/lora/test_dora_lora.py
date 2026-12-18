@@ -114,3 +114,85 @@ def test_per_column_dora_magnitude_on_a_square_layer_is_a_load_error(tmp_path):
     with pytest.raises(ValueError, match="could not be applied"):
         LoRALoader.load_and_apply_lora(_mapping(), model, [str(adapter)], [1.0])
     assert isinstance(model.proj, nn.Linear)
+
+
+def test_a_one_dimensional_magnitude_on_a_fused_target_is_split_like_lora_b(tmp_path):
+    from mflux.models.ideogram4_6.weights import Ideogram46LoRAMapping
+
+    model = nn.Module()
+    block = nn.Module()
+    block.attention = nn.Module()
+    for part in ("to_q", "to_k", "to_v"):
+        setattr(block.attention, part, nn.Linear(IN, IN, bias=False))
+    model.layers = [block]
+    adapter = tmp_path / "qkv.safetensors"
+    prefix = "diffusion_model.layers.0.attention.qkv"
+    mx.save_safetensors(
+        str(adapter),
+        {
+            f"{prefix}.lora_A.weight": mx.ones((RANK, IN)),
+            f"{prefix}.lora_B.weight": mx.ones((3 * IN, RANK)) * 0.1,
+            f"{prefix}.dora_scale": mx.arange(3 * IN, dtype=mx.float32) + 1,
+        },
+    )
+    LoRALoader.load_and_apply_lora(
+        Ideogram46LoRAMapping.get_mapping(), model, [str(adapter)], [1.0], bake_lora=False
+    )
+    magnitudes = [getattr(block.attention, part).dora_scale.reshape(-1) for part in ("to_q", "to_k", "to_v")]
+    assert [m.tolist() for m in magnitudes] == [list(range(1 + i * IN, 1 + (i + 1) * IN)) for i in range(3)]
+
+
+def test_a_magnitude_whose_layer_loaded_without_it_is_a_load_error(tmp_path):
+    # proj.lora_B.default.weight is not a spelling the mapping above knows for the magnitude's layer
+    adapter = tmp_path / "dora.safetensors"
+    mx.save_safetensors(
+        str(adapter),
+        {
+            "proj.lora_A.weight": mx.ones((RANK, IN)),
+            "proj.lora_B.weight": mx.ones((OUT, RANK)),
+            "proj.extra.dora_scale": mx.ones((OUT, 1)),
+        },
+    )
+    model = _model(np.ones((OUT, IN), dtype=np.float32))
+    with pytest.raises(ValueError, match="DoRA magnitudes"):
+        LoRALoader.load_and_apply_lora(_mapping(), model, [str(adapter)], [1.0])
+
+
+def test_a_magnitude_for_a_layer_this_model_lacks_is_only_a_warning(tmp_path):
+    adapter = tmp_path / "dora.safetensors"
+    mx.save_safetensors(
+        str(adapter),
+        {
+            "proj.lora_A.weight": mx.ones((RANK, IN)),
+            "proj.lora_B.weight": mx.ones((OUT, RANK)),
+            "text_encoder.q.lora_A.weight": mx.ones((RANK, IN)),
+            "text_encoder.q.lora_B.weight": mx.ones((OUT, RANK)),
+            "text_encoder.q.dora_scale": mx.ones((OUT, 1)),
+        },
+    )
+    model = _model(np.ones((OUT, IN), dtype=np.float32))
+    LoRALoader.load_and_apply_lora(_mapping(), model, [str(adapter)], [1.0])
+
+
+def test_dora_and_a_plain_lora_on_one_layer_without_baking_keep_the_whole_update(tmp_path):
+    # The fused runtime path sums in float32; on a bf16 base it used to round the update to the base's grid
+    rng = np.random.default_rng(2)
+    weight = rng.standard_normal((OUT, IN)).astype(np.float32)
+    down = rng.standard_normal((RANK, IN)).astype(np.float32) * 1e-3
+    up = rng.standard_normal((OUT, RANK)).astype(np.float32) * 1e-3
+    magnitude = np.linalg.norm(weight, axis=1, keepdims=True).astype(np.float32) * 1.001
+    dora, plain = tmp_path / "dora.safetensors", tmp_path / "plain.safetensors"
+    factors = {"proj.lora_A.weight": mx.array(down), "proj.lora_B.weight": mx.array(up), "proj.alpha": mx.array(float(RANK))}
+    mx.save_safetensors(str(dora), {**factors, "proj.dora_scale": mx.array(magnitude)})
+    mx.save_safetensors(str(plain), factors)
+    model = _model(weight)
+    model.proj.weight = model.proj.weight.astype(mx.bfloat16)
+    base = np.array(model.proj.weight.astype(mx.float32))
+    LoRALoader.load_and_apply_lora(_mapping(), model, [str(dora), str(plain)], [1.0, 1.0], bake_lora=False)
+
+    merged = base + up @ down
+    after_dora = magnitude * merged / np.linalg.norm(merged, axis=1, keepdims=True)
+    expected_delta = (after_dora - base) + up @ down
+    x = np.eye(IN, dtype=np.float32)
+    actual_delta = (np.array(model.proj(mx.array(x).astype(mx.bfloat16)).astype(mx.float32)) - x @ base.T).T
+    assert np.allclose(actual_delta, expected_delta, rtol=0.05, atol=2e-4)

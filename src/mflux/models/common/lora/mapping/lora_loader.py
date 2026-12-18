@@ -167,6 +167,20 @@ class LoRALoader:
         total_keys = len(weights)
         unmatched_keys = set(weights.keys()) - matched_keys
 
+        # A magnitude left behind while its layer's matrices loaded would apply that layer as a
+        # plain LoRA, which is not the adapter. Layers this model lacks altogether stay a warning.
+        lost_magnitudes = sorted(
+            key
+            for key in unmatched_keys
+            if key.endswith(".dora_scale")
+            and any(matched.startswith(key.removesuffix("dora_scale")) for matched in matched_keys)
+        )
+        if lost_magnitudes:
+            raise ValueError(
+                f"{len(lost_magnitudes)} DoRA magnitudes in {Path(lora_file).name} match no layer of this "
+                f"model (first: {lost_magnitudes[0]}); loading without them would change the adapter."
+            )
+
         if applied_count:
             print(f"   ✅ Applied to {applied_count} layers ({len(matched_keys)}/{total_keys} keys matched)")
 
@@ -214,7 +228,8 @@ class LoRALoader:
             )
 
             # DoRA magnitudes sit next to lora_B and share its output rows, so a fused
-            # target splits them with lora_B's transform.
+            # target splits them with lora_B's transform. The explicit patterns are added
+            # with the LoKr ones below and take the same transform.
             explicit = set(target.possible_dora_scale_patterns)
             mappings.extend(
                 PatternMatch(
@@ -222,7 +237,7 @@ class LoRALoader:
                     target_path=target.model_path,
                     matrix_name="dora_scale",
                     transpose=False,
-                    transform=target.up_transform,
+                    transform=LoRALoader._magnitude_transform(target.up_transform),
                 )
                 for dora_pattern in LoRALoader._dora_patterns_beside(target.possible_up_patterns)
                 if dora_pattern not in explicit
@@ -279,7 +294,7 @@ class LoRALoader:
                     target_path=target.model_path,
                     matrix_name="dora_scale",
                     transpose=False,
-                    transform=None,
+                    transform=LoRALoader._magnitude_transform(target.up_transform),
                 )
                 for pattern in target.possible_dora_scale_patterns
             )
@@ -287,10 +302,29 @@ class LoRALoader:
         return mappings
 
     @staticmethod
+    def _magnitude_transform(
+        up_transform: Callable[[mx.array], mx.array] | None,
+    ) -> Callable[[mx.array], mx.array]:
+        # A magnitude is stored as (out, 1) or (out,); as a column it splits like lora_B's rows.
+        def transform(magnitude: mx.array) -> mx.array:
+            column = magnitude.reshape((-1, 1)) if magnitude.ndim == 1 else magnitude
+            return column if up_transform is None else up_transform(column)
+
+        return transform
+
+    @staticmethod
     def _dora_patterns_beside(up_patterns: list[str]) -> list[str]:
         patterns: list[str] = []
         for pattern in up_patterns:
-            for suffix in (".lora_B.weight", ".lora_up.weight", ".lora.up.weight", ".lora_B", ".lora_up"):
+            for suffix in (
+                ".lora_B.default.weight",
+                ".lora_up.default.weight",
+                ".lora_B.weight",
+                ".lora_up.weight",
+                ".lora.up.weight",
+                ".lora_B",
+                ".lora_up",
+            ):
                 if pattern.endswith(suffix):
                     dora_pattern = f"{pattern[: -len(suffix)]}.dora_scale"
                     if dora_pattern not in patterns:
