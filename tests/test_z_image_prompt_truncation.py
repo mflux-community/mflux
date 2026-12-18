@@ -9,6 +9,7 @@ from mlx.core.fast import scaled_dot_product_attention
 from mflux.callbacks.instances.memory_saver import MemorySaver
 from mflux.models.common.config.config import Config
 from mflux.models.common.config.model_config import ModelConfig
+from mflux.models.common.prompt_cache import PromptCache
 from mflux.models.common.tokenizer.tokenizer_output import TokenizerOutput
 from mflux.models.z_image.model.z_image_text_encoder.attention import Attention
 from mflux.models.z_image.model.z_image_text_encoder.prompt_encoder import PromptEncoder
@@ -209,9 +210,8 @@ def test_z_image_prompt_encoder_with_small_text_encoder_matches_padded_output() 
 
 
 @pytest.mark.fast
-def test_z_image_prompt_cache_enforces_lru_bound(monkeypatch) -> None:
-    monkeypatch.setattr(PromptEncoder, "MAX_CACHE_SIZE", 3)
-    cache: dict[str, mx.array] = {}
+def test_z_image_prompt_cache_enforces_lru_bound() -> None:
+    cache: PromptCache[str, mx.array] = PromptCache(max_size=3)
     tok = _FakeTokenizer(num_valid=2, max_length=4)
 
     for key in ("a", "b", "c"):

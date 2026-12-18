@@ -107,18 +107,19 @@ class AnimaTrainingAdapter(TrainingAdapter):
         steps: int,
         image_paths: list[Path | str] | None = None,
     ):
-        with self._assistant_disabled():
-            image = self._anima.generate_image(
-                seed=seed,
-                prompt=prompt,
-                num_inference_steps=steps,
-                height=height,
-                width=width,
-                guidance=self._guidance,
-            )
-        # The cache lives on the module, so its contexts would become trainable parameters of model()
-        self._anima.prompt_cache = {}
-        return image
+        try:
+            with self._assistant_disabled():
+                return self._anima.generate_image(
+                    seed=seed,
+                    prompt=prompt,
+                    num_inference_steps=steps,
+                    height=height,
+                    width=width,
+                    guidance=self._guidance,
+                )
+        finally:
+            # Clear cached preview contexts without replacing PromptCache with a plain dict
+            self._anima.prompt_cache.clear()
 
     def save_lora_adapter(self, *, path: Path, training_spec: TrainingSpec) -> None:
         weights: dict[str, mx.array] = {}

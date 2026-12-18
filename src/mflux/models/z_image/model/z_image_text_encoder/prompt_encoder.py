@@ -1,7 +1,9 @@
 import logging
+from collections.abc import MutableMapping
 
 import mlx.core as mx
 
+from mflux.models.common.prompt_cache import PromptCache
 from mflux.models.common.tokenizer import Tokenizer
 from mflux.models.z_image.model.z_image_text_encoder.text_encoder import TextEncoder
 
@@ -9,35 +11,27 @@ log = logging.getLogger(__name__)
 
 
 class PromptEncoder:
-    MAX_CACHE_SIZE = 32
-
     @staticmethod
     def encode_prompt(
         prompt: str,
         tokenizer: Tokenizer,
         text_encoder: TextEncoder | None,
-        prompt_cache: dict[str, mx.array] | None = None,
+        prompt_cache: MutableMapping[str, mx.array] | None = None,
     ) -> mx.array:
-        if prompt_cache is not None and prompt in prompt_cache:
-            cached = prompt_cache.pop(prompt)
-            prompt_cache[prompt] = cached
+        hit, cached = PromptCache.get_cached(prompt_cache, prompt)
+        if hit and cached is not None:
             return cached
-        if text_encoder is None:
-            raise RuntimeError("The text encoder was released by the memory saver; reload the model for a new prompt.")
+        PromptCache.require_encoder(text_encoder)
+        assert text_encoder is not None
         output = tokenizer.tokenize(prompt)
         num_valid = int(mx.sum(output.attention_mask[0]).item())
         PromptEncoder._warn_if_truncated(num_valid, getattr(tokenizer, "max_length", None))
         input_ids, attention_mask = PromptEncoder._trim_right_padding(
             output.input_ids, output.attention_mask, num_valid
         )
+        # Trimmed inputs already have length num_valid; the slice trims the fallback path (batch > 1 or non-right padding).
         cap_feats = text_encoder(input_ids, attention_mask)[0, :num_valid, :]
-        if prompt_cache is not None:
-            mx.eval(cap_feats)
-            if PromptEncoder.MAX_CACHE_SIZE > 0:
-                while len(prompt_cache) >= PromptEncoder.MAX_CACHE_SIZE:
-                    prompt_cache.pop(next(iter(prompt_cache)))
-                prompt_cache[prompt] = cap_feats
-        return cap_feats
+        return PromptCache.store(prompt_cache, prompt, cap_feats)
 
     @staticmethod
     def _trim_right_padding(

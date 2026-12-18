@@ -11,6 +11,7 @@ from mflux.models.anima.training_adapter import anima_training_adapter as anima_
 from mflux.models.anima.weights.anima_lora_mapping import AnimaLoRAMapping
 from mflux.models.common.config.model_config import ModelConfig
 from mflux.models.common.lora.mapping.lora_loader import LoRALoader
+from mflux.models.common.prompt_cache import PromptCache
 from mflux.models.common.training.lora.target_injector import inject_lora_targets
 from mflux.models.common.training.state.training_spec import BlockRange, LoraLayersSpec, LoraTargetSpec
 from mflux.models.common.training.utils import TrainingUtil
@@ -24,6 +25,7 @@ class _FakeAnima:
         self.last_generate_kwargs = None
         self.vae = "vae"
         self.tiling_config = None
+        self.prompt_cache = PromptCache()
 
         def transformer(latents, sigma, context):
             self.recorded.append(SimpleNamespace(latents=latents, sigma=sigma, context=context))
@@ -33,6 +35,7 @@ class _FakeAnima:
 
     def generate_image(self, **kwargs):
         self.last_generate_kwargs = kwargs
+        self.prompt_cache[kwargs["prompt"]] = mx.zeros((2,))
         return "preview-image"
 
 
@@ -166,15 +169,38 @@ def test_captions_are_encoded_as_plain_text(monkeypatch):
 
 @pytest.mark.fast
 def test_the_preview_leaves_no_cached_prompt_and_defaults_its_guidance(monkeypatch):
-    # A cached context on the module would be a trainable parameter; guidance 0.0 from the config means the default
+    # Clear cached contexts without replacing PromptCache with a dict; guidance 0.0 from the config means the default
     monkeypatch.setattr(anima_adapter_module, "Anima", _FakeAnima)
     adapter = AnimaTrainingAdapter(model_config=ModelConfig.anima_base(), quantize=None)
     monkeypatch.setattr(adapter, "_assistant_disabled", lambda: nullcontext())
     adapter.create_config(SimpleNamespace(steps=30, guidance=0.0, lora_layers=LoraLayersSpec(targets=[])), width=512, height=512)  # fmt: off
-    adapter._anima.prompt_cache = {"bluxyz, a lighthouse": mx.zeros((2,))}
+    adapter._anima.prompt_cache = PromptCache({"bluxyz, a lighthouse": mx.zeros((2,))}, max_size=4)
     adapter.generate_preview_image(seed=1, prompt="bluxyz, a lighthouse", width=512, height=512, steps=2)
     assert adapter._anima.last_generate_kwargs["guidance"] is None
-    assert adapter._anima.prompt_cache == {}
+    assert isinstance(adapter._anima.prompt_cache, PromptCache)
+    assert adapter._anima.prompt_cache.max_size == 4
+    assert len(adapter._anima.prompt_cache) == 0
+
+
+@pytest.mark.fast
+def test_preview_image_clears_prompt_cache_and_preserves_type_on_error(monkeypatch):
+    monkeypatch.setattr(anima_adapter_module, "Anima", _FakeAnima)
+    adapter = AnimaTrainingAdapter(model_config=ModelConfig.anima_base(), quantize=None)
+    monkeypatch.setattr(adapter, "_assistant_disabled", lambda: nullcontext())
+    adapter.create_config(SimpleNamespace(steps=8, guidance=4.0, lora_layers=LoraLayersSpec(targets=[])), width=512, height=512)  # fmt: off
+    adapter._anima.prompt_cache = PromptCache({"stale": mx.zeros((2,))}, max_size=5)
+
+    def failing_generate(**kwargs):
+        adapter._anima.prompt_cache[kwargs["prompt"]] = mx.zeros((2,))
+        raise RuntimeError("boom")
+
+    adapter._anima.generate_image = failing_generate
+    with pytest.raises(RuntimeError, match="boom"):
+        adapter.generate_preview_image(seed=1, prompt="bluxyz, a lighthouse", width=512, height=512, steps=2)
+
+    assert isinstance(adapter._anima.prompt_cache, PromptCache)
+    assert adapter._anima.prompt_cache.max_size == 5
+    assert len(adapter._anima.prompt_cache) == 0
 
 
 @pytest.mark.fast

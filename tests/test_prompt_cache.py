@@ -1,5 +1,6 @@
 import gc
 import weakref
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import mlx.core as mx
@@ -7,7 +8,10 @@ import pytest
 from mlx import nn
 from mlx.utils import tree_flatten
 
+from mflux.models.anima.variants.txt2img.anima import Anima
 from mflux.models.common.prompt_cache import PromptCache
+from mflux.models.common.tokenizer.tokenizer_output import TokenizerOutput
+from mflux.models.z_image.model.z_image_text_encoder.prompt_encoder import PromptEncoder as ZImagePromptEncoder
 
 
 class _ModuleWithPromptCache(nn.Module):
@@ -20,6 +24,15 @@ class _ModuleWithPromptCache(nn.Module):
 class _TrackableEntry:
     def __init__(self, label: str) -> None:
         self.label = label
+
+
+class _FakeZImageTokenizer:
+    max_length = 8
+
+    def tokenize(self, prompt: str) -> TokenizerOutput:
+        ids = mx.array([[4, 5, 0, 0]], dtype=mx.int32)
+        mask = mx.array([[1, 1, 0, 0]], dtype=mx.int32)
+        return TokenizerOutput(input_ids=ids, attention_mask=mask)
 
 
 @pytest.mark.fast
@@ -148,3 +161,55 @@ def test_prompt_cache_evaluates_nested_arrays_on_store_and_evicts_before_eval() 
     assert list(cache.keys()) == []
     cache["k4"] = (a, {})
     assert list(cache.keys()) == ["k4"]
+
+
+@pytest.mark.fast
+def test_z_image_honors_instance_max_size_and_skips_eval_when_cache_is_none() -> None:
+    tok = _FakeZImageTokenizer()
+
+    def fake_encoder(input_ids: mx.array, attention_mask: mx.array | None) -> mx.array:
+        return mx.ones((1, input_ids.shape[1], 8), dtype=mx.float32)
+
+    cache: PromptCache[str, mx.array] = PromptCache(max_size=2)
+    for key in ("p1", "p2", "p3"):
+        ZImagePromptEncoder.encode_prompt(key, tok, fake_encoder, prompt_cache=cache)
+    assert list(cache.keys()) == ["p2", "p3"]
+
+    with pytest.raises(RuntimeError, match="memory saver"):
+        ZImagePromptEncoder.encode_prompt("p1", tok, None, prompt_cache=cache)
+
+    with patch("mflux.models.common.prompt_cache.prompt_cache.mx.eval", wraps=mx.eval) as spy_eval:
+        uncached = ZImagePromptEncoder.encode_prompt("p4", tok, fake_encoder, prompt_cache=None)
+    assert uncached.shape == (2, 8)
+    spy_eval.assert_not_called()
+
+
+@pytest.mark.fast
+def test_anima_encode_prompt_uses_bounded_prompt_cache_and_guards_released_encoder() -> None:
+    calls = 0
+
+    def fake_anima_encode(**kwargs: object) -> mx.array:  # noqa: ARG001
+        nonlocal calls
+        calls += 1
+        return mx.ones((1, 3, 8), dtype=mx.float32) + float(calls)
+
+    model = SimpleNamespace(
+        prompt_cache=PromptCache(max_size=2),
+        text_encoder=object(),
+        tokenizers={"qwen3": object(), "t5": object()},
+        transformer=object(),
+    )
+
+    with patch("mflux.models.anima.variants.txt2img.anima.AnimaPromptEncoder.encode", side_effect=fake_anima_encode):
+        for key in ("p1", "p2", "p3"):
+            Anima._encode_prompt(model, key)
+        assert calls == 3
+        assert list(model.prompt_cache.keys()) == ["p2", "p3"]
+
+        model.text_encoder = None
+        reused = Anima._encode_prompt(model, "p2")
+        assert reused.shape == (1, 3, 8)
+        assert calls == 3
+
+        with pytest.raises(RuntimeError, match="memory saver"):
+            Anima._encode_prompt(model, "p1")
