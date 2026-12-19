@@ -9,9 +9,14 @@ on:
 permissions:
   contents: read
 
+# Cancel superseded PR runs, but give every push-to-main run its own group keyed by commit
+# SHA. GitHub keeps only one pending run per group, so a shared push group would still drop
+# a merge's verification when three merges land close together (running A, pending B, then
+# C cancels B). A per-SHA group lets every merge run to completion under branch protection.
+# PR runs share a per-ref group and cancel when superseded; cancel-in-progress is PR-only.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # The release-note block check lives in .github/workflows/release-note.yml: it must

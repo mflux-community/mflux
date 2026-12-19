@@ -125,6 +125,54 @@ ci-extract:
     uv run --no-sync python scripts/ci_extract_models.py
     @echo "✅ Extraction complete."
 
+# Approve pending CI runs for new-contributor fork PRs.
+# Branch protection requires lint/tests/py311-smoke/release-note/extract to pass, but
+# fork runs from contributors new to GitHub sit in action_required until a maintainer
+# approves them. This approves only runs whose head SHA matches a currently open PR,
+# so stale snapshots are left alone. See the "New Contributors" discussion (#1048).
+approve-new-contributors:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    repo="mflux-community/mflux"
+    open_shas=$(gh pr list -R "$repo" --state open --limit 1000 --json headRefOid --jq '.[].headRefOid')
+    # Capture in a checked assignment so a failed enumeration aborts under set -e;
+    # a process substitution would swallow the failure and report a false "0 approved".
+    runs=$(gh run list -R "$repo" --status action_required --limit 1000 --json databaseId,headSha --jq '.[] | "\(.databaseId) \(.headSha)"')
+    approved=0
+    skipped=0
+    while read -r id sha; do
+      [ -z "$id" ] && continue
+      if [ -n "$open_shas" ] && echo "$open_shas" | grep -qFx "$sha"; then
+        if gh api "repos/$repo/actions/runs/$id/approve" -X POST >/dev/null 2>&1; then
+          echo "✅ approved run $id (sha ${sha:0:8})"
+          approved=$((approved + 1))
+        else
+          echo "⚠️  run $id not approved (already approved or not eligible)"
+          skipped=$((skipped + 1))
+        fi
+      else
+        skipped=$((skipped + 1))
+      fi
+    done <<< "$runs"
+    echo "Done: $approved approved, $skipped skipped (stale or ineligible)."
+
+# Generate the PR dashboard locally (read-only preview, no GitHub writes).
+# Output: zz_scriv/pr-dashboard-out/pr-dashboard.png (+ .html, .md, .json).
+pr-dashboard:
+    uv run --no-sync python scripts/pr_dashboard/generate.py --out zz_scriv/pr-dashboard-out
+    @echo "🖼️  Open zz_scriv/pr-dashboard-out/pr-dashboard.png (or .html) to view."
+
+# Refresh the live "PR Dashboard" discussion now (generates, then publishes).
+# The scheduled workflow does this every 15 min; this is the manual equivalent.
+pr-dashboard-publish:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # Own staging directory per run: the PNG and Markdown published together always match.
+    out="$(mktemp -d)"
+    trap 'rm -rf "$out"' EXIT
+    uv run --no-sync python scripts/pr_dashboard/generate.py --out "$out"
+    uv run --no-sync python scripts/pr_dashboard/publish.py --out "$out"
+
 # Remove the virtual environment
 clean:
     @echo "🧼 Cleaning up venv."

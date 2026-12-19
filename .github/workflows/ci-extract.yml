@@ -9,9 +9,12 @@ on:
 permissions:
   contents: read
 
+# Never drop push-to-main runs (see tests.yml): a per-SHA group lets every merge's manifest
+# extraction and HF bucket sync complete even when several merges land close together.
+# PR runs share a per-ref group and cancel when superseded.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   extract:
@@ -47,10 +50,23 @@ jobs:
           REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
           OWNER: ${{ github.repository_owner }}
+          GH_TOKEN: ${{ github.token }}
+          RUN_SHA: ${{ github.sha }}
         run: |
           if [ "$REPO" = "mflux-community/mflux" ] && [ "$EVENT" = "push" ]; then
-            echo "path=hf://buckets/mflux-community/ci" >> "$GITHUB_OUTPUT"
-            echo "sync=true" >> "$GITHUB_OUTPUT"
+            # Per-SHA groups let runs finish out of commit order. Publish the shared
+            # manifest only while this commit is still the head of main, so an older
+            # run cannot replace a newer manifest.
+            # If the lookup itself fails, publish anyway (fail open): a missed update would
+            # leave the manifest stale until the next push.
+            HEAD_SHA=$(gh api "repos/$REPO/commits/main" --jq .sha || echo "$RUN_SHA")
+            if [ "$HEAD_SHA" = "$RUN_SHA" ]; then
+              echo "path=hf://buckets/mflux-community/ci" >> "$GITHUB_OUTPUT"
+              echo "sync=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "main moved to $HEAD_SHA; skipping manifest publish for $RUN_SHA"
+              echo "sync=false" >> "$GITHUB_OUTPUT"
+            fi
           elif [ "$EVENT" = "workflow_dispatch" ]; then
             echo "path=hf://buckets/mflux-community/ci/dev/@${OWNER}" >> "$GITHUB_OUTPUT"
             echo "sync=true" >> "$GITHUB_OUTPUT"

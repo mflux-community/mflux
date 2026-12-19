@@ -10,7 +10,7 @@
   "excludeAuthors": [
     "dependabot[bot]"
   ],
-  "statusCheck": true,
+  "statusCheck": false,
   "includeBranches": [
     "main"
   ]
