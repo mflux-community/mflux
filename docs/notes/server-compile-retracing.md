@@ -15,11 +15,11 @@ M1 Pro, M2 and M2 Pro. Every other chip takes the compiled path, including M1 Ma
 and M2 Ultra. A first-step measurement on one of those four says nothing about retracing of the
 DiT graph, because `predict` never traces there. The scheduler step is a separate case and holds
 only for the flow-match scheduler. Its `_step`
-(`schedulers/flow_match_euler_discrete_scheduler.py:13`) is compiled with `shapeless=True` on every
+(`src/mflux/models/common/schedulers/flow_match_euler_discrete_scheduler.py:13`) is compiled with `shapeless=True` on every
 chip, so those four chips still run one compiled function there. It does not retrace on a shape
 change. Z-Image Turbo does not use it: with no guidance the default scheduler is `linear`
 (`variants/z_image.py:81-82`), whose `step` is plain MLX operations
-(`schedulers/linear_scheduler.py:70-72`) and has no compiled `_step`. The base `z-image` command sets
+(`src/mflux/models/common/schedulers/linear_scheduler.py:70-72`) and has no compiled `_step`. The base `z-image` command sets
 `flow_match_euler_discrete` (`cli/z_image_generate.py:56`).
 
 Second, `--ssd-stream` skips the compile on every chip. `generate_image` passes
@@ -29,7 +29,7 @@ nothing about retracing, on any chip.
 
 MLX recompiles a compiled function when an input shape changes. The `shapeless` option exists
 specifically to stop that: `mx.compile(fun, shapeless=True)` is documented in
-`mlx/core/__init__.pyi:4789` as "will not be recompiled when the input shape changes". A server that
+the `mx.compile` docstring in the installed MLX type stub (`mlx/core/__init__.pyi`) as "will not be recompiled when the input shape changes". A server that
 serves varied prompts can pay a fresh trace on most requests without it.
 
 No measurement of the retrace cost exists yet. Measure that before choosing an approach.
@@ -91,14 +91,16 @@ change rather than a caching change.
 
 If such a mask is ever added, keep it broadcast-shaped. Measured at S=4224, an additive or boolean
 mask of shape `(1,1,1,S)` costs about 2.6% of the attention call, while a materialised
-`(B,H,S,S)` mask costs about 11%.
+`(B,H,S,S)` mask costs about 11%. These are isolated attention-call measurements from one synthetic
+benchmark (M4 Max, MLX 0.32.0, `spikes/zimage_dit/README.md`). The block-level mask cost did not
+reproduce there: two runs disagreed in sign.
 
 ## How to measure it
 
 Compare the first denoising step against later steps for a caption length the process has not seen.
 That separates trace cost from step cost only if the scheduler is already warm. On the flow-match
 scheduler, the first denoising step also calls the compiled `_step` for the first time
-(`variants/z_image.py:136`, `schedulers/flow_match_euler_discrete_scheduler.py:132-134`). Run one
+(`variants/z_image.py:136`, `src/mflux/models/common/schedulers/flow_match_euler_discrete_scheduler.py:132-134`). Run one
 warm-up `step` call on the scheduler first, or use the `linear` scheduler, which has no compiled
 step. Otherwise the first-versus-later difference includes scheduler compilation as well as the DiT
 trace.
@@ -109,5 +111,6 @@ and `step1_excl_prefill_s` behind `MFLUX_TIMING=1` existed on a local branch
 `tools/z_image_prefill_bench.py`. Add a timer to `main` before relying on those field names.
 
 Also confirm whether a new `mx.compile` wrapper per `generate_image` call reuses the previous trace.
-`_predict` builds a fresh compiled function on every call (`variants/z_image.py:119`), so the
+On the compiled path, `_predict` builds a fresh compiled function on every call
+(`variants/z_image.py:119` calls it, and `:270-272` creates the `mx.compile` wrapper), so the
 per-request cost may be larger than the per-caption-length cost.

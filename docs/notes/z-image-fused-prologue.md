@@ -13,7 +13,7 @@ A measured breakdown of one Z-Image DiT block put the linear layers at about 81%
 attention at about 17%, at S=4224. The rest is a small residual. It is computed by subtraction, so it
 absorbs the error of both other terms.
 
-The residual depends on the sequence length. The table in `spikes/zimage_dit/README.md` gives 3.8% at
+The estimates vary across the measured configurations. The table in `spikes/zimage_dit/README.md` gives 3.8% at
 S=1152, 1.4% at S=4224 (1024x1024) and 6.8% at S=5952 (about 1.5 MP). Treat these as estimates, not as
 ceilings. The 1.4% value is smaller than the run-to-run band of about plus or minus 1.5% of block
 time. Separate timings also do not prove that the costs add up inside one compiled block. Do not
@@ -33,10 +33,12 @@ The port was measured, so these numbers replace the estimate above. On the PR's 
 
 ## How the three gaps were closed
 
-1. **Epsilon.** The kernel took a fixed `1e-6`. It now takes `eps` as an argument. Z-Image passes
-   `1e-5` (`attention.py:89`). The Qwen default is unchanged.
+1. **Epsilon.** The kernel took a fixed `1e-6`. It now takes `eps` as an argument. The kernel
+   argument defaults to `1e-6`. The Z-Image constructor defaults to `eps=1e-5` (`attention.py:26`)
+   and forwards `self.eps` (`attention.py:89`). A port must pass its own value. The value
+   differs from `1e-5` if the constructor receives an override. The Qwen default is unchanged.
 2. **Table layout.** The kernel reads `rope_cos` and `rope_sin` through their strides. Z-Image passes
-   the two slice views `freqs_cis[..., 0]` and `freqs_cis[..., 1]` (`attention.py:86-87`).
+   the two slice views `freqs_cis[..., 0]` and `freqs_cis[..., 1]` (`attention.py:85-86`).
 3. **The `--float32` path.** The fused path is off when `self.float32` is set (`attention.py:76`),
    so that option keeps the composed path and its float32 RoPE output.
 
@@ -45,7 +47,7 @@ The port was measured, so these numbers replace the estimate above. On the PR's 
 - **No gradient.** The kernel has no backward pass. `ZImageAttention.set_fused` switches it off
   (`attention.py:152`), and training uses the composed path.
 - **Escape hatch.** `MFLUX_ZIMAGE_DISABLE_FUSED_QKNORM_ROPE=1` selects the composed path
-  (`attention.py:14`). A port to another model needs the same kind of switch.
+  (`attention.py:15`, read at `:18-19`). A port to another model needs the same kind of switch.
 
 ## Pairing convention
 
