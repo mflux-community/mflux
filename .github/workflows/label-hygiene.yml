@@ -22,6 +22,8 @@ permissions:
   contents: read
   pull-requests: write
   issues: write
+  checks: read
+  statuses: read
 
 # Serialize label writes so concurrent events cannot race on the same PR's labels.
 concurrency:

@@ -48,7 +48,7 @@ def gh_mutate(args: list[str]) -> None:
 
 def check_ok(entry: dict) -> bool:
     if "conclusion" in entry or "status" in entry:
-        return (entry.get("conclusion") or "").upper() in {"SUCCESS", "NEUTRAL", "SKIPPED"}
+        return (entry.get("conclusion") or "").upper() in {"SUCCESS"}
     return (entry.get("state") or "").upper() == "SUCCESS"
 
 
@@ -68,11 +68,30 @@ def ci_state(rollup: list[dict]) -> str:
     return "pending"
 
 
+def is_bot(author: dict | None) -> bool:
+    author = author or {}
+    login = (author.get("login") or "").lower()
+    return bool(author.get("is_bot")) or login.endswith("[bot]") or login.startswith("app/")
+
+
+def human_review(pr: dict) -> str:
+    """Review verdict from human reviewers only: CHANGES_REQUESTED, APPROVED or NONE.
+
+    GitHub's reviewDecision counts bot reviewers too, so read each reviewer's latest review
+    and ignore bot authors. Changes requested by any human wins over an approval."""
+    states = {r.get("state") for r in pr.get("latestReviews") or [] if not is_bot(r.get("author"))}
+    if "CHANGES_REQUESTED" in states:
+        return "CHANGES_REQUESTED"
+    if "APPROVED" in states and pr.get("reviewDecision") == "APPROVED":
+        return "APPROVED"
+    return "NONE"
+
+
 def desired_labels(pr: dict) -> set[str]:
     # Closed/merged PRs and drafts carry none of the managed labels.
     if pr.get("state", "OPEN") != "OPEN" or pr.get("isDraft"):
         return set()
-    review = pr.get("reviewDecision") or "NONE"
+    review = human_review(pr)
     changes = review == "CHANGES_REQUESTED"
     approved = review == "APPROVED"
     ci = ci_state(pr.get("statusCheckRollup") or [])
@@ -112,7 +131,7 @@ def main() -> int:
     parser.add_argument("--apply", action="store_true", help="write labels (default: dry-run)")
     args = parser.parse_args()
 
-    fields = "number,title,state,labels,reviewDecision,isDraft,statusCheckRollup"
+    fields = "number,title,state,labels,reviewDecision,latestReviews,isDraft,statusCheckRollup"
     if args.pr:
         prs = [gh(["pr", "view", str(args.pr), "-R", args.repo, "--json", fields])]
     else:
@@ -148,28 +167,39 @@ def main() -> int:
         ensure_ready_label(args.repo)
 
     changed = 0
+    failed = 0
     for pr in prs:
-        current = {lab["name"] for lab in pr.get("labels", [])} & MANAGED
-        want = desired_labels(pr)
-        add, remove = want - current, current - want
-        if not add and not remove:
-            continue
-        changed += 1
-        plan = f"#{pr['number']}: +{sorted(add) or '[]'} -{sorted(remove) or '[]'}"
-        if not args.apply:
-            print(f"[dry-run] {plan}")
-            continue
-        cmd = ["pr", "edit", str(pr["number"]), "-R", args.repo]
-        for label in sorted(add):
-            cmd += ["--add-label", label]
-        for label in sorted(remove):
-            cmd += ["--remove-label", label]
-        gh_mutate(cmd)
-        print(f"[applied] {plan}")
+        try:
+            changed += reconcile(pr, args)
+        except RuntimeError as exc:
+            # One bad PR must not abort the sweep; skip it and keep going.
+            failed += 1
+            print(f"[error] #{pr.get('number')}: {exc}", file=sys.stderr)
 
     verb = "would change" if not args.apply else "changed"
-    print(f"{verb} {changed} of {len(prs)} PR(s)")
-    return 0
+    print(f"{verb} {changed} of {len(prs)} PR(s)" + (f"; {failed} failed" if failed else ""))
+    return 1 if failed else 0
+
+
+def reconcile(pr: dict, args: argparse.Namespace) -> int:
+    """Reconcile one PR's managed labels. Return 1 if a change was planned or made, else 0."""
+    current = {lab["name"] for lab in pr.get("labels", [])} & MANAGED
+    want = desired_labels(pr)
+    add, remove = want - current, current - want
+    if not add and not remove:
+        return 0
+    plan = f"#{pr['number']}: +{sorted(add) or '[]'} -{sorted(remove) or '[]'}"
+    if not args.apply:
+        print(f"[dry-run] {plan}")
+        return 1
+    cmd = ["pr", "edit", str(pr["number"]), "-R", args.repo]
+    for label in sorted(add):
+        cmd += ["--add-label", label]
+    for label in sorted(remove):
+        cmd += ["--remove-label", label]
+    gh_mutate(cmd)
+    print(f"[applied] {plan}")
+    return 1
 
 
 if __name__ == "__main__":
