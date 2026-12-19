@@ -8,7 +8,7 @@ name: Preflight
 # tests.yml / release-note.yml / ci-extract.yml.
 #
 # SECURITY BOUNDARY (pull_request_target runs in the base-repo context):
-#   * This workflow checks out the PR head, but it only ever runs STATIC tools on it:
+#   * This workflow checks out the PR head (by immutable SHA, into ./pr) but it only ever runs STATIC tools on it:
 #     ruff (parses, does not execute) and `python -I -m compileall` (isolated mode so a
 #     PR-planted module shadowing a stdlib name cannot run; compiles bytecode, never imports).
 #   * It NEVER runs pytest, `uv run`/`uv sync`/`uv lock` of the project, ci_extract_models.py,
@@ -55,8 +55,16 @@ jobs:
       - name: Check out PR head (static analysis only)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          ref: refs/pull/${{ github.event.pull_request.number }}/head
+          # Immutable head SHA of the event, so this run and the release-note step see one revision.
+          ref: ${{ github.event.pull_request.head.sha }}
+          # Check out into a subdirectory: tools below start from the workspace root and
+          # never read a PR-planted uv.toml / [tool.uv] config.
+          path: pr
           persist-credentials: false
+
+      - name: Record checked-out revision
+        working-directory: pr
+        run: echo "Checked out $(git rev-parse HEAD)"
 
       - name: Install uv and Python 3.11
         uses: astral-sh/setup-uv@ae62891fec2bb8e7d6c99fc78c9fec3a63790f8d  # v10.0.0
@@ -64,9 +72,14 @@ jobs:
           version: "0.12.4"
           python-version: "3.11"
           activate-environment: true
+        env:
+          UV_NO_CONFIG: "1"
 
       # Static lint: ruff parses but does not execute the checked-out code.
       - name: Ruff check and format
+        working-directory: pr
+        env:
+          UV_NO_CONFIG: "1"
         run: |
           uvx ruff@0.16.3 check src tests scripts
           uvx ruff@0.16.3 format --check src tests scripts
@@ -75,4 +88,5 @@ jobs:
       # module shadowing a stdlib name (e.g. compileall.py) cannot execute. Compiles src to
       # bytecode under the 3.11 floor; never imports it. Lock drift stays in gated py311-smoke.
       - name: Byte-compile under Python 3.11
+        working-directory: pr
         run: python -I -m compileall -q src
