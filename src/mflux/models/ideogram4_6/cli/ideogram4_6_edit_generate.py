@@ -2,11 +2,13 @@ from argparse import Namespace
 from pathlib import Path
 
 from mflux.callbacks.callback_manager import CallbackManager
+from mflux.callbacks.shutdown_state import ShutdownState
 from mflux.cli.graceful_shutdown import GracefulShutdown
-from mflux.cli.parser.parsers import CommandLineParser
+from mflux.cli.parser.parsers import CommandLineParser, lora_init_kwargs_from_args
 from mflux.models.common.config.model_config import ModelConfig
 from mflux.models.common.resolution.config_resolution import ConfigResolution
 from mflux.models.common.vae.vae_decode_options import VAEDecodeOptions
+from mflux.models.ideogram4_6.cli.ideogram4_6_magic_prompt import Ideogram46MagicPromptOption
 from mflux.models.ideogram4_6.latent_creator import Ideogram46LatentCreator, Ideogram46ReferenceImages
 from mflux.models.ideogram4_6.variants.edit.ideogram4_6_edit import Ideogram46Edit
 from mflux.utils.dimension_resolver import DimensionResolver
@@ -42,9 +44,11 @@ def build_parser() -> CommandLineParser:
     )
     parser.add_general_arguments()
     parser.add_model_arguments(require_model_arg=False, default_model=DEFAULT_MODEL)
+    parser.add_lora_arguments()
     parser.add_image_paths_arguments()
     parser.add_image_generator_arguments(supports_metadata_config=True, supports_dimension_scale_factor=True)
     parser.add_output_arguments()
+    Ideogram46MagicPromptOption.add_argument(parser)
     parser.add_argument(
         "--no-snapback",
         action="store_true",
@@ -85,21 +89,31 @@ class Ideogram46EditCommand:
             model_config=Ideogram46EditCommand.validate(args),
             quantize=args.quantize,
             model_path=args.model_path,
+            **lora_init_kwargs_from_args(args),
         )
 
     @staticmethod
-    def generate(model: Ideogram46Edit, args: Namespace, seed: int, prompt: str) -> GeneratedImage:
+    def generate(
+        model: Ideogram46Edit, args: Namespace, seed: int, prompt: str, caption: str | None = None
+    ) -> GeneratedImage:
+        # caption is the magic prompt rewrite of prompt, when --magic-prompt made one.
         image_paths = [Path(path) for path in args.image_paths]
         width, height = Ideogram46EditCommand._explicit_size(args, image_paths[0])
         return model.generate_image(
             seed=seed,
-            prompt=prompt,
+            prompt=caption or prompt,
             image_paths=image_paths,
             num_inference_steps=args.steps,
             width=width,
             height=height,
             snapback=not args.no_snapback,
+            original_prompt=prompt if caption else None,
         )
+
+    @staticmethod
+    def magic_prompt(args: Namespace, prompt: str) -> str | None:
+        image_paths = [Path(path) for path in args.image_paths]
+        return Ideogram46MagicPromptOption.rewrite(args, prompt, image_paths=image_paths)
 
     @staticmethod
     def _explicit_size(args: Namespace, image_path: Path) -> tuple[int | None, int | None]:
@@ -122,6 +136,14 @@ def main():
     CommandLineParser.warn_ignored_options(IGNORED_OPTIONS)
     VAEDecodeOptions.warn_encode_only_tiling()
 
+    # With --magic-prompt the prompt is read once, here: the caption belongs to that text for every seed.
+    # Without it the seed loop does all the reading, and stdin can be read only once.
+    try:
+        typed = PromptUtil.read_prompt(args) if args.magic_prompt else None
+    except (StopImageGenerationException, PromptFileReadError) as exc:
+        print(exc)
+        return
+    caption = Ideogram46EditCommand.magic_prompt(args, typed) if typed is not None else None
     model = Ideogram46EditCommand.load(args)
 
     memory_saver = CallbackManager.register_callbacks(
@@ -132,7 +154,9 @@ def main():
 
     try:
         for seed in args.seed:
-            image = Ideogram46EditCommand.generate(model, args, seed, PromptUtil.read_prompt(args))
+            ShutdownState.raise_if_requested()  # A stop during the last seed's save ends here.
+            prompt = typed if typed is not None else PromptUtil.read_prompt(args)
+            image = Ideogram46EditCommand.generate(model, args, seed, prompt, caption)
             image.save(path=args.output.format(seed=seed), export_json_metadata=args.metadata)
     except (StopImageGenerationException, PromptFileReadError) as exc:
         print(exc)

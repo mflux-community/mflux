@@ -100,6 +100,8 @@ class _Support:
         model.prompt_cache = {}
         model.tiling_config = None
         model.bits = None
+        model.lora_paths = None
+        model.lora_scales = None
         model.tokenizers = {"ideogram4_6": _FakeTokenizer()}
         model.transformer = Ideogram46Transformer(TINY_CONFIG)
         model.text_encoder = _FakeTextEncoder()
