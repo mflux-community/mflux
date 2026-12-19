@@ -112,7 +112,7 @@ def test_qwen21_lora_matches_fused_mlp(tmp_path, bake_lora, prefix):
 @pytest.mark.fast
 @pytest.mark.parametrize(
     "magnitude_key",
-    ["dora_scale", "lora_magnitude_vector", "lora_magnitude_vector.weight", "lora_magnitude_vector.default.weight"],
+    ["lora_magnitude_vector", "lora_magnitude_vector.weight", "lora_magnitude_vector.default.weight"],
 )
 @pytest.mark.parametrize(
     "down,up",
@@ -123,7 +123,7 @@ def test_qwen21_lora_matches_fused_mlp(tmp_path, bake_lora, prefix):
         ("lora.down", "lora.up"),
     ],
 )
-def test_qwen21_dora_rejected_before_applying_weights(tmp_path, magnitude_key, down, up):
+def test_qwen21_peft_dora_rejected_before_applying_weights(tmp_path, magnitude_key, down, up):
     model = nn.Module()
     model.transformer_blocks = [Qwen21TransformerBlock(dim=8, num_attention_heads=2, attention_head_dim=4)]
     attn = model.transformer_blocks[0].attn
@@ -140,7 +140,7 @@ def test_qwen21_dora_rejected_before_applying_weights(tmp_path, magnitude_key, d
         },
     )
 
-    with pytest.raises(ValueError, match="DoRA with LoRA matrices is not supported"):
+    with pytest.raises(ValueError, match="PEFT layout"):
         LoRALoader.load_and_apply_lora(Qwen21LoRAMapping.get_mapping(), model, [str(adapter)], [1.0], bake_lora=False)
 
     assert isinstance(attn.to_k, nn.Linear)

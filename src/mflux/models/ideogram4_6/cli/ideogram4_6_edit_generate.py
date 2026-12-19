@@ -3,7 +3,7 @@ from pathlib import Path
 
 from mflux.callbacks.callback_manager import CallbackManager
 from mflux.cli.graceful_shutdown import GracefulShutdown
-from mflux.cli.parser.parsers import CommandLineParser
+from mflux.cli.parser.parsers import CommandLineParser, lora_init_kwargs_from_args
 from mflux.models.common.config.model_config import ModelConfig
 from mflux.models.common.resolution.config_resolution import ConfigResolution
 from mflux.models.common.vae.vae_decode_options import VAEDecodeOptions
@@ -42,6 +42,7 @@ def build_parser() -> CommandLineParser:
     )
     parser.add_general_arguments()
     parser.add_model_arguments(require_model_arg=False, default_model=DEFAULT_MODEL)
+    parser.add_lora_arguments()
     parser.add_image_paths_arguments()
     parser.add_image_generator_arguments(supports_metadata_config=True, supports_dimension_scale_factor=True)
     parser.add_output_arguments()
@@ -85,6 +86,7 @@ class Ideogram46EditCommand:
             model_config=Ideogram46EditCommand.validate(args),
             quantize=args.quantize,
             model_path=args.model_path,
+            **lora_init_kwargs_from_args(args),
         )
 
     @staticmethod
