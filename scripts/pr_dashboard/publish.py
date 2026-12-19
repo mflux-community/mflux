@@ -24,24 +24,26 @@ import tempfile
 from pathlib import Path
 
 
+def _run_gh(cmd: list[str], payload: dict | None) -> subprocess.CompletedProcess:
+    """Run gh, sending the JSON payload through a temp file that is always removed."""
+    if payload is None:
+        return subprocess.run(cmd, capture_output=True, text=True)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        request = Path(tmpdir) / "request.json"
+        request.write_text(json.dumps(payload), encoding="utf-8")
+        return subprocess.run([*cmd, "--input", str(request)], capture_output=True, text=True)
+
+
 def gh_api(method: str, path: str, payload: dict | None = None) -> dict:
     cmd = ["gh", "api", path, "-X", method]
-    if payload is not None:
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-            json.dump(payload, f)
-            tmp = f.name
-        cmd += ["--input", tmp]
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    result = _run_gh(cmd, payload)
     if result.returncode != 0:
         raise RuntimeError(f"gh api {method} {path}: {result.stderr.strip()}")
     return json.loads(result.stdout) if result.stdout.strip() else {}
 
 
 def gh_graphql(query: str, variables: dict) -> dict:
-    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-        json.dump({"query": query, "variables": variables}, f)
-        tmp = f.name
-    result = subprocess.run(["gh", "api", "graphql", "--input", tmp], capture_output=True, text=True)
+    result = _run_gh(["gh", "api", "graphql"], {"query": query, "variables": variables})
     if result.returncode != 0:
         raise RuntimeError(f"graphql: {result.stderr.strip()}")
     data = json.loads(result.stdout)

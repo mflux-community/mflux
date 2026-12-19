@@ -292,8 +292,8 @@ def render_png(data: dict, path: Path) -> None:
         ready = r["waiting"] == "READY TO MERGE"
         ax.text(2, cy, str(r["number"]), fontsize=10, color=ACCENT, va="center")
         title = trunc(r["title"], 50) + (" [draft]" if r["draft"] else "")
-        ax.text(8, cy, title, fontsize=10, color=INK, va="center")
-        ax.text(60, cy, trunc(r["author"], 14), fontsize=10, color=MUTED, va="center")
+        ax.text(8, cy, title, fontsize=10, color=INK, va="center", parse_math=False)
+        ax.text(60, cy, trunc(r["author"], 14), fontsize=10, color=MUTED, va="center", parse_math=False)
         ax.text(76, cy, f"{r['age']}d", fontsize=10, color=MUTED, va="center")
         ax.text(82, cy, f"{r['last']}d", fontsize=10, color=MUTED, va="center")
         ax.plot([89.6], [cy], marker="o", markersize=8, color=r["ci_color"])
