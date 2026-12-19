@@ -11,6 +11,7 @@ from mflux.models.anima.model.anima_transformer.anima_transformer import AnimaTr
 from mflux.models.anima.weights.anima_weight_definition import AnimaWeightDefinition
 from mflux.models.common.config.config import Config
 from mflux.models.common.config.model_config import ModelConfig
+from mflux.models.common.prompt_cache import PromptCache
 from mflux.models.common.vae.vae_util import VAEUtil
 from mflux.models.common.weights.saving.model_saver import ModelSaver
 from mflux.models.flux2.model.flux2_text_encoder.qwen3_text_encoder import Qwen3TextEncoder
@@ -148,17 +149,20 @@ class Anima(nn.Module):
         return mx.compile(predict)
 
     def _encode_prompt(self, prompt: str) -> mx.array:
-        if prompt not in self.prompt_cache:
-            context = AnimaPromptEncoder.encode(
-                prompt=prompt,
-                qwen_tokenizer=self.tokenizers["qwen3"],
-                t5_tokenizer=self.tokenizers["t5"],
-                text_encoder=self.text_encoder,
-                transformer=self.transformer,
-            )
-            mx.eval(context)
-            self.prompt_cache[prompt] = context
-        return self.prompt_cache[prompt]
+        cached = self.prompt_cache.get(prompt)
+        if cached is not None:
+            return cached
+        if self.text_encoder is None:
+            raise RuntimeError(PromptCache.RELEASED_ENCODER_MESSAGE)
+        context = AnimaPromptEncoder.encode(
+            prompt=prompt,
+            qwen_tokenizer=self.tokenizers["qwen3"],
+            t5_tokenizer=self.tokenizers["t5"],
+            text_encoder=self.text_encoder,
+            transformer=self.transformer,
+        )
+        self.prompt_cache[prompt] = context
+        return context
 
     def _metadata_model_config(self) -> ModelConfig:
         # The three variants share one repo id, which is all a metadata sidecar records as the model. Naming the

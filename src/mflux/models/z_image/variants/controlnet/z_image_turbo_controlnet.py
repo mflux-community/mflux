@@ -7,6 +7,7 @@ from mlx import nn
 
 from mflux.models.common.config.config import Config
 from mflux.models.common.config.model_config import ModelConfig
+from mflux.models.common.prompt_cache import PromptCache
 from mflux.models.common.vae.vae_decode_options import VAEDecodeOptions
 from mflux.models.common.vae.vae_util import VAEUtil
 from mflux.models.z_image.latent_creator.z_image_latent_creator import ZImageLatentCreator
@@ -76,11 +77,14 @@ class ZImageTurboControlnet(nn.Module):
         latents = ZImageLatentCreator.create_noise(seed=seed, height=config.height, width=config.width)
 
         # 2) Prompt encoding
+        prompt_cache = getattr(self, "prompt_cache", None)
+        if prompt_cache is None:
+            prompt_cache = PromptCache()
         text_encodings = PromptEncoder.encode_prompt(
             prompt=prompt,
             tokenizer=self.tokenizers["z_image"],
             text_encoder=self.text_encoder,
-            prompt_cache=getattr(self, "prompt_cache", None),
+            prompt_cache=prompt_cache,
         )
 
         # 3) Control encodings (1+)
