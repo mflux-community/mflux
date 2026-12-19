@@ -95,3 +95,13 @@ def test_a_newer_failure_supersedes_an_older_success(monkeypatch):
     old_success = {**rollup[0], "startedAt": "2026-01-01T00:00:00Z"}
     rollup[0] = {**rollup[0], "conclusion": "FAILURE", "startedAt": "2026-01-02T00:00:00Z"}
     assert _desired(reviews, "APPROVED", monkeypatch, [old_success, *rollup]) == {"waiting-author"}
+
+
+@pytest.mark.fast
+def test_push_after_a_change_request_clears_the_author_labels():
+    reviews = [{"login": "m", "state": "CHANGES_REQUESTED", "submittedAt": "2026-12-19T10:00:00Z"}]
+    assert label_hygiene.changes_addressed(reviews, "2026-12-19T12:00:00Z")
+    assert not label_hygiene.changes_addressed(reviews, "2026-12-19T09:00:00Z")
+    pr = {"state": "OPEN", "isDraft": False, "statusCheckRollup": _checks(), "humanReviews": reviews}
+    assert label_hygiene.desired_labels({**pr, "changesAddressed": True}) == set()
+    assert label_hygiene.desired_labels({**pr, "changesAddressed": False}) == {"fixes-requested", "waiting-author"}

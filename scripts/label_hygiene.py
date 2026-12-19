@@ -123,7 +123,25 @@ def fetch_human_reviews(repo: str, number: int) -> list[dict]:
             if user.get("type") == "Bot" or review.get("state") not in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
                 continue
             latest[user.get("login", "")] = review
-    return [{"login": login, "state": r["state"]} for login, r in latest.items()]
+    return [
+        {"login": login, "state": r["state"], "submittedAt": r.get("submitted_at") or ""} for login, r in latest.items()
+    ]
+
+
+def changes_addressed(reviews: list[dict], last_commit: str) -> bool:
+    """True when every human change request is older than the newest commit: the author has
+    pushed since, so the PR waits on the reviewer, not the author. GitHub keeps the request
+    until the reviewer reviews again.
+
+    Limit: this uses commit (committer) time, not push time, because GitHub's API gives no
+    reliable push time. A commit with a backdated committer time can look older than it is."""
+    requested = [r.get("submittedAt") or "" for r in reviews if r.get("state") == "CHANGES_REQUESTED"]
+    return bool(requested) and bool(last_commit) and all(last_commit > when for when in requested)
+
+
+def fetch_last_commit_date(repo: str, number: int) -> str:
+    detail = gh(["pr", "view", str(number), "-R", repo, "--json", "commits"]) or {}
+    return max((c.get("committedDate") or "" for c in detail.get("commits") or []), default="")
 
 
 def desired_labels(pr: dict) -> set[str]:
@@ -131,7 +149,7 @@ def desired_labels(pr: dict) -> set[str]:
     if pr.get("state", "OPEN") != "OPEN" or pr.get("isDraft"):
         return set()
     review = human_review(pr)
-    changes = review == "CHANGES_REQUESTED"
+    changes = review == "CHANGES_REQUESTED" and not pr.get("changesAddressed")
     approved = review == "APPROVED"
     ci = ci_state(pr.get("statusCheckRollup") or [])
     want: set[str] = set()
@@ -223,7 +241,11 @@ def main() -> int:
 def reconcile(pr: dict, args: argparse.Namespace) -> int:
     """Reconcile one PR's managed labels. Return 1 if a change was planned or made, else 0."""
     if pr.get("state", "OPEN") == "OPEN" and not pr.get("isDraft"):
-        pr = {**pr, "humanReviews": fetch_human_reviews(args.repo, pr["number"])}
+        reviews = fetch_human_reviews(args.repo, pr["number"])
+        pr = {**pr, "humanReviews": reviews}
+        if any(r["state"] == "CHANGES_REQUESTED" for r in reviews):
+            last_commit = fetch_last_commit_date(args.repo, pr["number"])
+            pr["changesAddressed"] = changes_addressed(reviews, last_commit)
     current = {lab["name"] for lab in pr.get("labels", [])} & MANAGED
     want = desired_labels(pr)
     add, remove = want - current, current - want
