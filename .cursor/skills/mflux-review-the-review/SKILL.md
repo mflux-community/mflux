@@ -31,8 +31,8 @@ the reviewer's description of it:
 3. **In scope?** Is it about this PR's change, or a drive-by preference about untouched code?
    Out-of-scope preferences are rejected or deferred to a follow-up, not folded in.
 4. **Conflicts with repo rules?** Check `.cursor/rules/RULE.md`. Examples: the repo forbids
-   docstrings (reject any "add a docstring" request); comments must explain WHY only;
-   model families are self-contained (reject cross-family DRY refactors). A request that
+   docstrings (reject any "add a docstring" request); comments are allowed only for non-obvious logic and stay short;
+   the rules prefer shared abstractions and shared plumbing over model-specific one-offs (judge a DRY request against RULE.md; do not reject it by default). A request that
    contradicts a durable rule is rejected with the rule cited.
 
 Output a short table:

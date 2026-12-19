@@ -26,7 +26,16 @@ import subprocess
 import sys
 
 MANAGED = {"fixes-requested", "waiting-author", "ready-to-merge"}
-REQUIRED_CHECKS = {"lint", "tests", "py311-smoke", "release-note", "extract"}
+# Required check name -> workflow that produces it. A same-named entry from another producer
+# (for example a third-party app or status) must not satisfy a required check.
+REQUIRED_CHECK_WORKFLOWS = {
+    "lint": "Tests and Lint",
+    "tests": "Tests and Lint",
+    "py311-smoke": "Tests and Lint",
+    "release-note": "Release note",
+    "extract": "ci-extract",
+}
+REQUIRED_CHECKS = set(REQUIRED_CHECK_WORKFLOWS)
 READY_COLOR = "2da44e"
 
 
@@ -58,8 +67,14 @@ def check_failed(entry: dict) -> bool:
     return (entry.get("state") or "").upper() in {"FAILURE", "ERROR"}
 
 
+def is_required_entry(entry: dict) -> bool:
+    name = entry.get("name") or entry.get("context") or ""
+    expected = REQUIRED_CHECK_WORKFLOWS.get(name)
+    return expected is not None and entry.get("workflowName") == expected
+
+
 def ci_state(rollup: list[dict]) -> str:
-    relevant = [e for e in rollup if (e.get("name") or e.get("context") or "") in REQUIRED_CHECKS]
+    relevant = [e for e in rollup if is_required_entry(e)]
     if any(check_failed(e) for e in relevant):
         return "red"
     if relevant and {e.get("name") or e.get("context") for e in relevant} >= REQUIRED_CHECKS:
@@ -68,23 +83,32 @@ def ci_state(rollup: list[dict]) -> str:
     return "pending"
 
 
-def is_bot(author: dict | None) -> bool:
-    author = author or {}
-    login = (author.get("login") or "").lower()
-    return bool(author.get("is_bot")) or login.endswith("[bot]") or login.startswith("app/")
-
-
 def human_review(pr: dict) -> str:
     """Review verdict from human reviewers only: CHANGES_REQUESTED, APPROVED or NONE.
 
-    GitHub's reviewDecision counts bot reviewers too, so read each reviewer's latest review
-    and ignore bot authors. Changes requested by any human wins over an approval."""
-    states = {r.get("state") for r in pr.get("latestReviews") or [] if not is_bot(r.get("author"))}
+    pr["humanReviews"] holds each human reviewer's latest APPROVED / CHANGES_REQUESTED /
+    DISMISSED review (see fetch_human_reviews). Any change request wins over an approval."""
+    states = {r.get("state") for r in pr.get("humanReviews") or []}
     if "CHANGES_REQUESTED" in states:
         return "CHANGES_REQUESTED"
-    if "APPROVED" in states and pr.get("reviewDecision") == "APPROVED":
+    if "APPROVED" in states:
         return "APPROVED"
     return "NONE"
+
+
+def fetch_human_reviews(repo: str, number: int) -> list[dict]:
+    """Latest decisive review per human reviewer. The REST review `user.type` tells apart
+    Bot accounts (CodeRabbit, Greptile), which `gh pr view --json latestReviews` does not.
+    COMMENTED and PENDING reviews do not replace an earlier approval or change request."""
+    reviews = gh(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/reviews"]) or []
+    latest: dict[str, dict] = {}
+    for page in reviews:
+        for review in page:
+            user = review.get("user") or {}
+            if user.get("type") == "Bot" or review.get("state") not in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
+                continue
+            latest[user.get("login", "")] = review
+    return [{"login": login, "state": r["state"]} for login, r in latest.items()]
 
 
 def desired_labels(pr: dict) -> set[str]:
@@ -131,7 +155,7 @@ def main() -> int:
     parser.add_argument("--apply", action="store_true", help="write labels (default: dry-run)")
     args = parser.parse_args()
 
-    fields = "number,title,state,labels,reviewDecision,latestReviews,isDraft,statusCheckRollup"
+    fields = "number,title,state,labels,reviewDecision,isDraft,statusCheckRollup"
     if args.pr:
         prs = [gh(["pr", "view", str(args.pr), "-R", args.repo, "--json", fields])]
     else:
@@ -183,6 +207,8 @@ def main() -> int:
 
 def reconcile(pr: dict, args: argparse.Namespace) -> int:
     """Reconcile one PR's managed labels. Return 1 if a change was planned or made, else 0."""
+    if pr.get("state", "OPEN") == "OPEN" and not pr.get("isDraft"):
+        pr = {**pr, "humanReviews": fetch_human_reviews(args.repo, pr["number"])}
     current = {lab["name"] for lab in pr.get("labels", [])} & MANAGED
     want = desired_labels(pr)
     add, remove = want - current, current - want

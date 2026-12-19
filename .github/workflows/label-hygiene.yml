@@ -2,20 +2,23 @@ name: Label hygiene
 
 # Reconciles three PR status labels (fixes-requested, waiting-author, ready-to-merge)
 # against live review + CI state so the "who is waiting on whom" signal stays truthful
-# and stale labels self-heal. Runs on PR/review events for immediacy and hourly to catch
+# and stale labels self-heal. Runs on PR/review events for immediacy and every 15 minutes to catch
 # anything missed (e.g. a re-approval or a CI rerun). See scripts/label_hygiene.py.
 #
 # Security: checks out the default branch EXPLICITLY (pull_request_review would otherwise
 # default to the PR merge ref, which carries PR-modified code) and runs only the base repo's
 # own script. It reads PR state through the gh API as data and never executes PR code. Bot
 # checks are advisory and ignored.
+#
+# Limit: for fork PRs, GitHub gives pull_request_review runs a read-only token, so a label
+# write can fail there. The per-PR error is logged and the 15-minute sweep applies the change.
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review]
   pull_request_review:
     types: [submitted]
   schedule:
-    - cron: "0 * * * *"
+    - cron: "*/15 * * * *"
   workflow_dispatch: {}
 
 permissions:
