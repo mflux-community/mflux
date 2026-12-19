@@ -333,6 +333,7 @@ def test_a_local_copy_of_the_repository_is_read_and_a_saved_checkpoint_falls_bac
         tuple(f"magic_prompt_lora/{name}" for name in Ideogram46MagicPrompt.LORA_FILES),
         ("magic_prompt_lora/lm_head.safetensors",),
         ("magic_prompt_lora/system_prompts.json",),
+        ("magic_prompt_lora/processor_config.json",),
         ("text_encoder/model.safetensors",),
     ],
 )
@@ -532,3 +533,45 @@ def test_a_prompt_from_stdin_reaches_the_first_seed(monkeypatch, tmp_path, magic
         assert (model.calls[0]["prompt"], model.calls[0]["original_prompt"]) == ('{"caption":1}', "a piped fox")
     else:
         assert (model.calls[0]["prompt"], model.calls[0]["original_prompt"]) == ("a piped fox", None)
+
+
+def test_a_cached_text_encoder_without_a_shard_its_index_names_is_downloaded_again(tmp_path, monkeypatch):
+    from mflux.models.common.config import ModelConfig
+
+    partial = _Repository.write(tmp_path / "partial")
+    index = {"weight_map": {"a": "model.safetensors", "b": "model-00002-of-00002.safetensors"}}
+    (partial / "text_encoder" / "model.safetensors.index.json").write_text(json.dumps(index))
+    complete = _Repository.write(tmp_path / "complete")
+    downloads = _Repository.patch_hub(monkeypatch, [partial], downloaded=complete)
+
+    assert Ideogram46MagicPrompt.resolve_root(None, ModelConfig.ideogram4_6_dev()) == complete
+    assert len(downloads) == 1
+
+
+def test_a_text_encoder_that_lacks_weights_is_a_load_error_not_random_weights(tmp_path):
+    _Tiny.write(tmp_path)
+    file = tmp_path / "text_encoder" / "model.safetensors"
+    weights = {name: value for name, value in mx.load(str(file)).items() if "layers.1." not in name}
+    mx.save_safetensors(str(file), weights)
+
+    with pytest.raises(ValueError, match="lack 11 weights"):
+        Ideogram46MagicPrompt._load_llm(tmp_path, tmp_path / "magic_prompt_lora", quantize=None)
+
+
+@pytest.mark.parametrize("module", [ideogram4_6_generate, ideogram4_6_edit_generate])
+def test_an_empty_prompt_from_stdin_ends_the_command_with_its_message(monkeypatch, tmp_path, capsys, module):
+    import io
+
+    calls = []
+    _Commands.fake_magic_prompt(monkeypatch, calls)
+    monkeypatch.setattr(module, "Ideogram46" if module is ideogram4_6_generate else "Ideogram46Edit", None)
+    reference = tmp_path / "reference.png"
+    Image.new("RGB", (512, 512), "red").save(reference)
+    images = ["--image-paths", str(reference)] if module is ideogram4_6_edit_generate else []
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    monkeypatch.setattr(sys, "argv", ["mflux", "--prompt", "-", "--magic-prompt", "--seed", "1", *images])
+
+    module.main()
+
+    assert "No prompt provided via stdin" in capsys.readouterr().out
+    assert calls == []

@@ -7,7 +7,7 @@ import mlx.core as mx
 import numpy as np
 from huggingface_hub import snapshot_download
 from mlx import nn
-from mlx.utils import tree_unflatten
+from mlx.utils import tree_flatten, tree_unflatten
 from PIL import Image
 from transformers import AutoTokenizer
 
@@ -38,6 +38,7 @@ class Ideogram46MagicPrompt:
         "generation_config.json",
         "tokenizer.json",
         "tokenizer_config.json",
+        "processor_config.json",
         "chat_template.jinja",
     )
     DOWNLOAD_PATTERNS = ["text_encoder/*.safetensors", "text_encoder/*.json", f"{LORA_SUBDIR}/*"]
@@ -99,6 +100,8 @@ class Ideogram46MagicPrompt:
         missing = [name for name in names if not (root / name).is_file()]
         if not any(file.is_file() for file in (root / "text_encoder").glob("*.safetensors")):
             missing.append("text_encoder/*.safetensors")
+        elif not PathResolution._indexed_shards_present(root / "text_encoder"):
+            missing.append("text_encoder/*.safetensors (a shard that the index names)")
         return missing
 
     def expand(
@@ -174,6 +177,16 @@ class Ideogram46MagicPrompt:
             weights.update(mx.load(str(file)))
         weights.update(mx.load(str(lora_dir / "lm_head.safetensors")))
         weights = {key: Qwen3VLMultimodal.vision_weight(key, value) for key, value in weights.items()}
+        # update() rejects a weight the model does not have, not one the files do not have: a text encoder
+        # with a shard missing would run on random weights. The rotary frequencies are computed, not stored.
+        absent = [
+            name for name, _ in tree_flatten(llm.parameters()) if name not in weights and not name.endswith(".inv_freq")
+        ]
+        if absent:
+            raise ValueError(
+                f"{root / 'text_encoder'} and the magic prompt's output head lack {len(absent)} weights of "
+                f"Qwen3-VL, the first is {absent[0]}."
+            )
         llm.update(tree_unflatten(list(weights.items())), strict=True)
         del weights
         if quantize is not None:
