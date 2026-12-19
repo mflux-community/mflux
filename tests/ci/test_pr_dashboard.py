@@ -113,3 +113,36 @@ def test_publish_refuses_the_force_update_if_the_branch_moved(monkeypatch, tmp_p
     png.write_bytes(b"x")
     with pytest.raises(RuntimeError, match="changed during publish"):
         publish.publish_image("o/r", png, "b")
+
+
+def _review(login, state, when):
+    return {"author": {"login": login}, "state": state, "submittedAt": when}
+
+
+@pytest.mark.fast
+def test_push_after_a_change_request_means_waiting_on_the_reviewer():
+    reviews = [_review("maintainer", "CHANGES_REQUESTED", "2026-12-19T15:00:00Z")]
+    commits = [{"committedDate": "2026-12-19T20:00:00Z"}]
+    assert generate.changes_addressed(reviews, commits)
+    assert generate.derive_waiting("passing", "CHANGES_REQUESTED", [], False, True) == "re-review"
+
+
+@pytest.mark.fast
+def test_change_request_newer_than_the_last_push_waits_on_the_author():
+    reviews = [_review("maintainer", "CHANGES_REQUESTED", "2026-12-19T21:00:00Z")]
+    commits = [{"committedDate": "2026-12-19T20:00:00Z"}]
+    assert not generate.changes_addressed(reviews, commits)
+    assert generate.derive_waiting("passing", "CHANGES_REQUESTED", [], False, False) == "author (changes)"
+
+
+@pytest.mark.fast
+def test_bot_change_requests_and_later_human_approval_are_ignored():
+    commits = [{"committedDate": "2026-12-19T20:00:00Z"}]
+    assert not generate.changes_addressed(
+        [_review("coderabbitai", "CHANGES_REQUESTED", "2026-12-19T10:00:00Z")], commits
+    )
+    reviews = [
+        _review("maintainer", "CHANGES_REQUESTED", "2026-12-19T10:00:00Z"),
+        _review("maintainer", "APPROVED", "2026-12-19T22:00:00Z"),
+    ]
+    assert not generate.changes_addressed(reviews, commits)

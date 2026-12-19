@@ -134,7 +134,39 @@ def derive_ci(rollup: list[dict]) -> tuple[str, str]:
     return GREY, "unknown"
 
 
-def derive_waiting(ci_label: str, review: str, labels: list[str], draft: bool) -> str:
+def is_bot_login(login: str) -> bool:
+    lowered = login.lower()
+    return lowered.endswith("[bot]") or lowered.startswith(("coderabbit", "greptile"))
+
+
+def changes_addressed(reviews: list[dict], commits: list[dict]) -> bool:
+    """True when every human change request is older than the newest commit, so the author has
+    pushed since and the PR waits on the reviewer. GitHub's reviewDecision stays
+    CHANGES_REQUESTED until the reviewer reviews again, so it alone cannot tell these apart."""
+    latest: dict[str, dict] = {}
+    for review in sorted(reviews, key=lambda r: r.get("submittedAt") or ""):
+        login = (review.get("author") or {}).get("login", "")
+        if is_bot_login(login) or review.get("state") not in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
+            continue
+        latest[login] = review
+    requested = [
+        r["submittedAt"] for r in latest.values() if r["state"] == "CHANGES_REQUESTED" and r.get("submittedAt")
+    ]
+    pushed = max((c.get("committedDate") or "" for c in commits), default="")
+    return bool(requested) and bool(pushed) and all(pushed > when for when in requested)
+
+
+def pr_changes_addressed(repo: str, number: int) -> bool:
+    """Fetch reviews and commits for one PR. Done per PR, and only for PRs with a change request:
+    asking for reviews and commits in the 1000-PR list query exceeds the GraphQL node limit."""
+    try:
+        detail = gh_json(["pr", "view", str(number), "-R", repo, "--json", "latestReviews,commits"]) or {}
+    except RuntimeError:
+        return False
+    return changes_addressed(detail.get("latestReviews") or [], detail.get("commits") or [])
+
+
+def derive_waiting(ci_label: str, review: str, labels: list[str], draft: bool, addressed: bool = False) -> str:
     if draft:
         return "draft"
     # Cancelled and skipped required checks need a maintainer re-run, not author changes.
@@ -143,7 +175,7 @@ def derive_waiting(ci_label: str, review: str, labels: list[str], draft: bool) -
     if ci_label in {"failing", "unknown"}:
         return "author (CI)"
     if review == "CHANGES_REQUESTED" or "fixes-requested" in labels:
-        return "author (changes)"
+        return "re-review" if addressed else "author (changes)"
     if review == "APPROVED":
         return "READY TO MERGE"
     if "waiting-author" in labels:
@@ -173,7 +205,8 @@ def collect(repo: str, now: datetime) -> dict:
         ci_color, ci_label = derive_ci(pr.get("statusCheckRollup") or [])
         review = pr.get("reviewDecision") or "NONE"
         draft = pr.get("isDraft", False)
-        waiting = derive_waiting(ci_label, review, labels, draft)
+        addressed = review == "CHANGES_REQUESTED" and pr_changes_addressed(repo, pr["number"])
+        waiting = derive_waiting(ci_label, review, labels, draft, addressed)
         rows.append(
             {
                 "number": pr["number"],
@@ -198,6 +231,7 @@ def collect(repo: str, now: datetime) -> dict:
     order = {
         "READY TO MERGE": 0,
         "reviewer": 1,
+        "re-review": 1,
         "author (changes)": 2,
         "author (CI)": 3,
         "author": 3,
@@ -234,7 +268,7 @@ def collect(repo: str, now: datetime) -> dict:
         "open": len(rows),
         "ready": sum(r["waiting"] == "READY TO MERGE" for r in rows),
         "author": sum(r["waiting"].startswith("author") for r in rows),
-        "reviewer": sum(r["waiting"] == "reviewer" for r in rows),
+        "reviewer": sum(r["waiting"] in {"reviewer", "re-review"} for r in rows),
         "ci": sum(r["waiting"] == "CI / approval" for r in rows),
     }
     return {
