@@ -46,8 +46,7 @@ class MemorySaver(BeforeLoopCallback, InLoopCallback, AfterLoopCallback):
         # Only evict when safe: single-seed run, or embeddings are cached in prompt_cache
         # (Flux1 caches embeddings so encoder isn't needed for subsequent seeds;
         #  Flux2 re-encodes each call and has no prompt_cache — keep encoder for multi-seed)
-        has_cached_embeds = hasattr(self.model, "prompt_cache") and prompt in (self.model.prompt_cache or {})
-        if not self.keep_text_encoder and (self._num_seeds <= 1 or has_cached_embeds):
+        if not self.keep_text_encoder and (self._num_seeds <= 1 or self._has_cached_embeds(prompt)):
             self._delete_text_encoders()
 
     def call_in_loop(
@@ -76,6 +75,15 @@ class MemorySaver(BeforeLoopCallback, InLoopCallback, AfterLoopCallback):
             # freed tensor buffers indefinitely across sequential denoising passes.
             gc.collect()
             mx.clear_cache()
+
+    def _has_cached_embeds(self, prompt: str) -> bool:
+        # The key is the prompt, a tuple that starts with it (Krea 2, ERNIE-Image, Ideogram 4) or "prompt|NEG|negative" (Qwen-Image)
+        for key in getattr(self.model, "prompt_cache", None) or {}:
+            if key == prompt or (isinstance(key, tuple) and key[:1] == (prompt,)):
+                return True
+            if isinstance(key, str) and key.startswith(f"{prompt}|NEG|"):
+                return True
+        return False
 
     def _delete_text_encoders(self) -> None:
         # repeated image generation only works with the same prompt (cache)
