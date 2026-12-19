@@ -2,21 +2,21 @@ name: Label hygiene
 
 # Reconciles three PR status labels (fixes-requested, waiting-author, ready-to-merge)
 # against live review + CI state so the "who is waiting on whom" signal stays truthful
-# and stale labels self-heal. Runs on PR/review events for immediacy and every 15 minutes to catch
-# anything missed (e.g. a re-approval or a CI rerun). See scripts/label_hygiene.py.
+# and stale labels self-heal. Runs when a PR changes and every 15 minutes. The 15-minute
+# sweep picks up reviews and CI reruns. See scripts/label_hygiene.py.
 #
-# Security: checks out the default branch EXPLICITLY (pull_request_review would otherwise
-# default to the PR merge ref, which carries PR-modified code) and runs only the base repo's
-# own script. It reads PR state through the gh API as data and never executes PR code. Bot
-# checks are advisory and ignored.
+# Security: every trigger here (pull_request_target, schedule, workflow_dispatch) loads the
+# workflow YAML from the default branch, so a PR cannot change it. The job checks out the
+# default branch and runs only the base repo's own script. It reads PR state through the gh
+# API as data and never executes PR code. Do not add pull_request_review or pull_request:
+# GitHub loads their workflow YAML from the PR merge commit, which would hand the write
+# token to PR-controlled code. Bot checks are advisory and ignored.
 #
-# Limit: for fork PRs, GitHub gives pull_request_review runs a read-only token, so a label
-# write can fail there. The per-PR error is logged and the 15-minute sweep applies the change.
+# Bootstrap: before this workflow and script exist on the default branch, the script is
+# missing. The job then logs a notice and exits 0. Labels start to work after the merge.
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review]
-  pull_request_review:
-    types: [submitted]
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch: {}
@@ -49,6 +49,10 @@ jobs:
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
+          if [ ! -f scripts/label_hygiene.py ]; then
+            echo "::notice::scripts/label_hygiene.py is not on the default branch yet (bootstrap). Skipping."
+            exit 0
+          fi
           if [ -n "$PR_NUMBER" ]; then
             python3 scripts/label_hygiene.py --repo "$REPO" --pr "$PR_NUMBER" --apply
           else

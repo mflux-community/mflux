@@ -73,8 +73,23 @@ def is_required_entry(entry: dict) -> bool:
     return expected is not None and entry.get("workflowName") == expected
 
 
+def latest_required_entries(rollup: list[dict]) -> list[dict]:
+    """Keep only the newest entry per required check. GitHub keeps every rerun in the
+    rollup, so an old failure must not hide a newer success. Entries sort by start time;
+    entries without a time keep their rollup order."""
+    latest: dict[str, tuple[tuple[str, int], dict]] = {}
+    for index, entry in enumerate(rollup):
+        if not is_required_entry(entry):
+            continue
+        name = entry.get("name") or entry.get("context") or ""
+        key = (entry.get("startedAt") or "", index)
+        if name not in latest or key >= latest[name][0]:
+            latest[name] = (key, entry)
+    return [entry for _, entry in latest.values()]
+
+
 def ci_state(rollup: list[dict]) -> str:
-    relevant = [e for e in rollup if is_required_entry(e)]
+    relevant = latest_required_entries(rollup)
     if any(check_failed(e) for e in relevant):
         return "red"
     if relevant and {e.get("name") or e.get("context") for e in relevant} >= REQUIRED_CHECKS:

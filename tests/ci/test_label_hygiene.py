@@ -76,3 +76,22 @@ def test_a_same_named_check_from_another_workflow_does_not_count(monkeypatch):
     reviews = [_review("maintainer", "APPROVED")]
     rollup = _checks(workflow_overrides={"lint": "Some Other App"})
     assert _desired(reviews, "APPROVED", monkeypatch, rollup) == set()
+
+
+@pytest.mark.fast
+def test_a_newer_success_supersedes_an_older_failure(monkeypatch):
+    reviews = [_review("maintainer", "APPROVED")]
+    rollup = _checks()
+    old_failure = {**rollup[0], "conclusion": "FAILURE", "startedAt": "2026-01-01T00:00:00Z"}
+    rollup[0] = {**rollup[0], "startedAt": "2026-01-02T00:00:00Z"}
+    assert _desired(reviews, "APPROVED", monkeypatch, [old_failure, *rollup]) == {"ready-to-merge"}
+    assert _desired(reviews, "APPROVED", monkeypatch, [*rollup, old_failure]) == {"ready-to-merge"}
+
+
+@pytest.mark.fast
+def test_a_newer_failure_supersedes_an_older_success(monkeypatch):
+    reviews = [_review("maintainer", "APPROVED")]
+    rollup = _checks()
+    old_success = {**rollup[0], "startedAt": "2026-01-01T00:00:00Z"}
+    rollup[0] = {**rollup[0], "conclusion": "FAILURE", "startedAt": "2026-01-02T00:00:00Z"}
+    assert _desired(reviews, "APPROVED", monkeypatch, [old_success, *rollup]) == {"waiting-author"}
