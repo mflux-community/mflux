@@ -74,44 +74,28 @@ def test_call_before_loop_evicts_text_encoder_for_multi_seed_with_cached_prompt(
 
 @pytest.mark.fast
 @pytest.mark.parametrize(
-    "cache_key",
+    "cache_key, evicts",
     [
-        "a cat|NEG|blurry",
-        ("a cat", "blurry", 4.0),
-        ("a cat", 1024, 1024),
+        ("a cat|NEG|blurry", True),
+        (("a cat", "blurry", 4.0), True),
+        (("a cat", 1024, 1024), True),
+        ("a cat on a mat", False),
+        ("a cat on a mat|NEG|blurry", False),
+        ("a dog|NEG|a cat", False),
+        (("a cat on a mat", "blurry", 4.0), False),
+        (("a dog", "a cat", 4.0), False),
+        ((), False),
+        (7, False),
     ],
 )
-def test_call_before_loop_evicts_text_encoder_for_multi_seed_with_a_composite_cache_key(cache_key):
+def test_call_before_loop_evicts_text_encoder_for_multi_seed_only_when_the_cache_key_has_the_prompt(cache_key, evicts):
     # Qwen-Image, Krea 2, ERNIE-Image and Ideogram 4 put more than the prompt in the cache key.
     model = _EncoderModel(prompt_cache={cache_key: object()})
     saver = MemorySaver(model=model, cache_limit_bytes=None, num_seeds=3)
 
     saver.call_before_loop(seed=2, prompt="a cat", latents=None, config=_config())
 
-    assert model.text_encoder is None
-
-
-@pytest.mark.fast
-@pytest.mark.parametrize(
-    "cache_key",
-    [
-        "a cat on a mat",
-        "a cat on a mat|NEG|blurry",
-        "a dog|NEG|a cat",
-        ("a cat on a mat", "blurry", 4.0),
-        ("a dog", "a cat", 4.0),
-        (),
-        7,
-    ],
-)
-def test_call_before_loop_keeps_text_encoder_for_multi_seed_when_another_prompt_is_cached(cache_key):
-    # Without the embeddings of this prompt, the next seed must encode again.
-    model = _EncoderModel(prompt_cache={cache_key: object()})
-    saver = MemorySaver(model=model, cache_limit_bytes=None, num_seeds=3)
-
-    saver.call_before_loop(seed=2, prompt="a cat", latents=None, config=_config())
-
-    assert model.text_encoder is not None
+    assert (model.text_encoder is None) == evicts
 
 
 @pytest.mark.fast
