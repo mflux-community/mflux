@@ -138,7 +138,11 @@ def main():
 
     # With --magic-prompt the prompt is read once, here: the caption belongs to that text for every seed.
     # Without it the seed loop does all the reading, and stdin can be read only once.
-    typed = PromptUtil.read_prompt(args) if args.magic_prompt else None
+    try:
+        typed = PromptUtil.read_prompt(args) if args.magic_prompt else None
+    except (StopImageGenerationException, PromptFileReadError) as exc:
+        print(exc)
+        return
     caption = Ideogram46EditCommand.magic_prompt(args, typed) if typed is not None else None
     model = Ideogram46EditCommand.load(args)
 
