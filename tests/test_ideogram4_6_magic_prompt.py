@@ -286,6 +286,13 @@ def test_an_adapter_that_does_not_fit_the_text_encoder_is_a_load_error(tmp_path)
         Ideogram46MagicPrompt._load_llm(tmp_path, tmp_path / "magic_prompt_lora", quantize=None)
 
 
+def test_an_adapter_whose_rank_is_not_the_configured_one_is_a_load_error(tmp_path):
+    # The scale is lora_alpha / r: with another rank in the file it would be applied at the wrong strength.
+    _Tiny.write(tmp_path, adapter_config={"r": _Tiny.RANK * 2})
+    with pytest.raises(ValueError, match="its configuration says"):
+        Ideogram46MagicPrompt._load_llm(tmp_path, tmp_path / "magic_prompt_lora", quantize=None)
+
+
 class _Repository:
     @staticmethod
     def write(root: Path, without: tuple[str, ...] = ()) -> Path:

@@ -231,6 +231,11 @@ class Ideogram46MagicPrompt:
         for path, pair in pairs.items():
             if set(pair) != {"lora_A", "lora_B"} or path not in modules:
                 raise ValueError(f"The magic prompt adapter does not fit the text encoder at {path}")
+            ranks = (pair["lora_A"].shape[0], pair["lora_B"].shape[1])
+            if ranks != (config["r"], config["r"]):
+                raise ValueError(
+                    f"The magic prompt adapter has rank {ranks} at {path}, its configuration says {config['r']}"
+                )
             parent_path, _, name = path.rpartition(".")
             base = modules[path]
             lora = LoRALinear.from_linear(base, r=pair["lora_A"].shape[0], scale=scale)
