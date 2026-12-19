@@ -60,6 +60,12 @@ class LoRALinear(nn.Module):
             return delta
         if base_weight is None:
             base_weight = dense_weight(self.linear)
+        if delta.shape != base_weight.shape:
+            # The sum below would broadcast a delta of one column over every input column.
+            raise ValueError(
+                f"DoRA shape mismatch: base weight {base_weight.shape} vs adapter delta {delta.shape}. "
+                f"The adapter does not fit this model."
+            )
         base_weight = base_weight.astype(mx.float32)
         merged = base_weight + delta.astype(mx.float32)
         norm = mx.linalg.norm(merged, axis=1, keepdims=True) + mx.finfo(mx.float32).eps

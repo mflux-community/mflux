@@ -67,10 +67,16 @@ class Ideogram46LoRAMapping(LoRAMapping):
         up_transform: Callable[[mx.array], mx.array] | None = None,
     ) -> LoRATarget:
         bases = [f"{prefix}{name}" for name in names for prefix in _PREFIXES]
+        # PEFT adds the adapter name, "default", to the keys it saves.
+        suffixes = ("weight", "default.weight")
         return LoRATarget(
             model_path=model_path,
-            possible_up_patterns=[f"{base}.{up}.weight" for base in bases for up in ("lora_B", "lora_up")],
-            possible_down_patterns=[f"{base}.{down}.weight" for base in bases for down in ("lora_A", "lora_down")],
+            possible_up_patterns=[
+                f"{base}.{up}.{suffix}" for base in bases for up in ("lora_B", "lora_up") for suffix in suffixes
+            ],
+            possible_down_patterns=[
+                f"{base}.{down}.{suffix}" for base in bases for down in ("lora_A", "lora_down") for suffix in suffixes
+            ],
             possible_alpha_patterns=[f"{base}.alpha" for base in bases],
             up_transform=up_transform,
         )
