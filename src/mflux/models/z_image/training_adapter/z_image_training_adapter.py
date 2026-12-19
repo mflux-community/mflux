@@ -66,7 +66,7 @@ class ZImageTrainingAdapter(TrainingAdapter):
         encoded = LatentCreator.encode_image(vae=self._z.vae, image_path=image_path, height=height, width=width)
         clean_latents = ZImageLatentCreator.pack_latents(encoded, height=height, width=width)
 
-        cap_feats = PromptEncoder.encode_prompt(
+        cap_feats = PromptEncoder.encode_uncached(
             prompt=prompt,
             tokenizer=self._z.tokenizers["z_image"],
             text_encoder=self._z.text_encoder,

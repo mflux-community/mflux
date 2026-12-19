@@ -9,9 +9,12 @@ from mlx import nn
 from mlx.utils import tree_flatten
 
 from mflux.models.anima.variants.txt2img.anima import Anima
+from mflux.models.common.config.model_config import ModelConfig
 from mflux.models.common.prompt_cache import PromptCache
 from mflux.models.common.tokenizer.tokenizer_output import TokenizerOutput
 from mflux.models.z_image.model.z_image_text_encoder.prompt_encoder import PromptEncoder as ZImagePromptEncoder
+from mflux.models.z_image.variants.controlnet.z_image_turbo_controlnet import ZImageTurboControlnet
+from mflux.models.z_image.variants.z_image import ZImage
 
 
 class _ModuleWithPromptCache(nn.Module):
@@ -164,10 +167,10 @@ def test_prompt_cache_evaluates_nested_arrays_on_store_and_evicts_before_eval() 
 
 
 @pytest.mark.fast
-def test_z_image_honors_instance_max_size_and_skips_eval_when_cache_is_none() -> None:
+def test_z_image_honors_instance_max_size_and_encode_uncached_skips_eval() -> None:
     tok = _FakeZImageTokenizer()
 
-    def fake_encoder(input_ids: mx.array, attention_mask: mx.array | None) -> mx.array:
+    def fake_encoder(input_ids: mx.array, attention_mask: mx.array | None) -> mx.array:  # noqa: ARG001
         return mx.ones((1, input_ids.shape[1], 8), dtype=mx.float32)
 
     cache: PromptCache[str, mx.array] = PromptCache(max_size=2)
@@ -177,11 +180,66 @@ def test_z_image_honors_instance_max_size_and_skips_eval_when_cache_is_none() ->
 
     with pytest.raises(RuntimeError, match="memory saver"):
         ZImagePromptEncoder.encode_prompt("p1", tok, None, prompt_cache=cache)
+    with pytest.raises(RuntimeError, match="memory saver"):
+        ZImagePromptEncoder.encode_uncached("p1", tok, None)
 
     with patch("mflux.models.common.prompt_cache.prompt_cache.mx.eval", wraps=mx.eval) as spy_eval:
-        uncached = ZImagePromptEncoder.encode_prompt("p4", tok, fake_encoder, prompt_cache=None)
+        uncached = ZImagePromptEncoder.encode_uncached("p4", tok, fake_encoder)
     assert uncached.shape == (2, 8)
     spy_eval.assert_not_called()
+
+
+@pytest.mark.fast
+def test_z_image_bare_construction_falls_back_to_shared_prompt_cache() -> None:
+    tok = _FakeZImageTokenizer()
+    calls = 0
+
+    def counting_encoder(input_ids: mx.array, attention_mask: mx.array | None) -> mx.array:  # noqa: ARG001
+        nonlocal calls
+        calls += 1
+        return mx.ones((1, input_ids.shape[1], 8), dtype=mx.float32) + float(calls)
+
+    bare = ZImage.__new__(ZImage)
+    bare.__dict__.update(tokenizers={"z_image": tok}, text_encoder=counting_encoder)
+    assert not hasattr(bare, "prompt_cache")
+
+    pos, neg = bare._encode_prompts(prompt="same", negative_prompt="same", guidance=4.0)
+    assert calls == 1
+    assert neg is not None
+    assert mx.array_equal(pos, neg)
+
+    # An empty PromptCache is falsy; _encode_prompts must test `is None` so it populates the attached cache.
+    empty_cache: PromptCache[str, mx.array] = PromptCache()
+    assert not empty_cache
+    initialized = ZImage.__new__(ZImage)
+    initialized.__dict__.update(tokenizers={"z_image": tok}, text_encoder=counting_encoder, prompt_cache=empty_cache)
+    initialized._encode_prompts(prompt="first", negative_prompt="second", guidance=4.0)
+    assert initialized.prompt_cache is empty_cache
+    assert list(empty_cache.keys()) == ["first", "second"]
+    assert calls == 3
+
+    bare_cn = ZImageTurboControlnet.__new__(ZImageTurboControlnet)
+    bare_cn.__dict__.update(
+        model_config=ModelConfig.z_image_turbo_controlnet_union_2_1(),
+        tokenizers={"z_image": tok},
+        text_encoder=counting_encoder,
+        vae=object(),
+        controlnet=SimpleNamespace(config=SimpleNamespace(control_in_dim=16)),
+    )
+    assert not hasattr(bare_cn, "prompt_cache")
+    with (
+        patch(
+            "mflux.models.z_image.variants.controlnet.z_image_turbo_controlnet.ZImageLatentCreator.create_noise",
+            return_value=mx.zeros((1, 4, 4)),
+        ),
+        patch(
+            "mflux.models.z_image.variants.controlnet.z_image_turbo_controlnet.ZImageControlnetUtil.encode_controls",
+            side_effect=RuntimeError("reached-controls"),
+        ),
+        pytest.raises(RuntimeError, match="reached-controls"),
+    ):
+        bare_cn.generate_image(seed=1, prompt="cn", controls=[], num_inference_steps=1, height=64, width=64)
+    assert calls == 4
 
 
 @pytest.mark.fast

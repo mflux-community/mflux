@@ -149,10 +149,11 @@ class Anima(nn.Module):
         return mx.compile(predict)
 
     def _encode_prompt(self, prompt: str) -> mx.array:
-        hit, cached = PromptCache.get_cached(self.prompt_cache, prompt)
-        if hit and cached is not None:
+        cached = self.prompt_cache.get(prompt)
+        if cached is not None:
             return cached
-        PromptCache.require_encoder(self.text_encoder)
+        if self.text_encoder is None:
+            raise RuntimeError(PromptCache.RELEASED_ENCODER_MESSAGE)
         context = AnimaPromptEncoder.encode(
             prompt=prompt,
             qwen_tokenizer=self.tokenizers["qwen3"],
@@ -160,7 +161,8 @@ class Anima(nn.Module):
             text_encoder=self.text_encoder,
             transformer=self.transformer,
         )
-        return PromptCache.store(self.prompt_cache, prompt, context)
+        self.prompt_cache[prompt] = context
+        return context
 
     def _metadata_model_config(self) -> ModelConfig:
         # The three variants share one repo id, which is all a metadata sidecar records as the model. Naming the

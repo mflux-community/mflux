@@ -17,6 +17,7 @@ from mflux.models.common.compute_precision import ComputePrecision
 from mflux.models.common.config import ModelConfig
 from mflux.models.common.config.config import Config
 from mflux.models.common.lora.layer.linear_lora_layer import LoRALinear
+from mflux.models.common.prompt_cache import PromptCache
 from mflux.models.common.resolution.path_resolution import PathResolution
 from mflux.models.flux2.cli import flux2_edit_generate, flux2_generate
 from mflux.models.flux2.flux2_initializer import Flux2Initializer
@@ -492,6 +493,7 @@ class Generate:
     @staticmethod
     def z_image(precision: ComputePrecision, reference: Path) -> GeneratedImage:
         model = Generate._model(ZImage, ModelConfig.z_image_turbo(), precision)
+        model.prompt_cache = PromptCache()
         return model.generate_image(seed=1, prompt="x", num_inference_steps=1, height=64, width=64)
 
     @staticmethod

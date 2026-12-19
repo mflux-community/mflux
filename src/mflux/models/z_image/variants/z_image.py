@@ -7,6 +7,7 @@ from mflux.models.common.config.config import Config
 from mflux.models.common.config.model_config import ModelConfig
 from mflux.models.common.latent_creator.latent_creator import Img2Img, LatentCreator
 from mflux.models.common.pid_decoder.pid_decoder import pid_decode_latents
+from mflux.models.common.prompt_cache import PromptCache
 from mflux.models.common.vae.vae_decode_options import VAEDecodeOptions
 from mflux.models.common.vae.vae_util import VAEUtil
 from mflux.models.common.weights.saving.model_saver import ModelSaver
@@ -193,11 +194,14 @@ class ZImage(nn.Module):
         negative_prompt: str | None,
         guidance: float,
     ) -> tuple[mx.array, mx.array | None]:
+        prompt_cache = getattr(self, "prompt_cache", None)
+        if prompt_cache is None:
+            prompt_cache = PromptCache()
         text_encodings = PromptEncoder.encode_prompt(
             prompt=prompt,
             tokenizer=self.tokenizers["z_image"],
             text_encoder=self.text_encoder,
-            prompt_cache=self.prompt_cache,
+            prompt_cache=prompt_cache,
         )
         if guidance <= 1.0:
             return text_encodings, None
@@ -206,7 +210,7 @@ class ZImage(nn.Module):
             prompt=negative_text,
             tokenizer=self.tokenizers["z_image"],
             text_encoder=self.text_encoder,
-            prompt_cache=self.prompt_cache,
+            prompt_cache=prompt_cache,
         )
         return text_encodings, negative_encodings
 

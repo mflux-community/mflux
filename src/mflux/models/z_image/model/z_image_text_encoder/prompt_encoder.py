@@ -1,5 +1,4 @@
 import logging
-from collections.abc import MutableMapping
 
 import mlx.core as mx
 
@@ -16,13 +15,23 @@ class PromptEncoder:
         prompt: str,
         tokenizer: Tokenizer,
         text_encoder: TextEncoder | None,
-        prompt_cache: MutableMapping[str, mx.array] | None = None,
+        prompt_cache: PromptCache[str, mx.array],
     ) -> mx.array:
-        hit, cached = PromptCache.get_cached(prompt_cache, prompt)
-        if hit and cached is not None:
+        cached = prompt_cache.get(prompt)
+        if cached is not None:
             return cached
-        PromptCache.require_encoder(text_encoder)
-        assert text_encoder is not None
+        cap_feats = PromptEncoder.encode_uncached(prompt, tokenizer, text_encoder)
+        prompt_cache[prompt] = cap_feats
+        return cap_feats
+
+    @staticmethod
+    def encode_uncached(
+        prompt: str,
+        tokenizer: Tokenizer,
+        text_encoder: TextEncoder | None,
+    ) -> mx.array:
+        if text_encoder is None:
+            raise RuntimeError(PromptCache.RELEASED_ENCODER_MESSAGE)
         output = tokenizer.tokenize(prompt)
         num_valid = int(mx.sum(output.attention_mask[0]).item())
         PromptEncoder._warn_if_truncated(num_valid, getattr(tokenizer, "max_length", None))
@@ -30,8 +39,7 @@ class PromptEncoder:
             output.input_ids, output.attention_mask, num_valid
         )
         # Trimmed inputs already have length num_valid; the slice trims the fallback path (batch > 1 or non-right padding).
-        cap_feats = text_encoder(input_ids, attention_mask)[0, :num_valid, :]
-        return PromptCache.store(prompt_cache, prompt, cap_feats)
+        return text_encoder(input_ids, attention_mask)[0, :num_valid, :]
 
     @staticmethod
     def _trim_right_padding(

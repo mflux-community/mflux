@@ -69,40 +69,6 @@ class PromptCache(MutableMapping[K, V]):
     def __repr__(self) -> str:
         return f"PromptCache({list(self._entries.keys())!r}, max_size={self._max_size})"
 
-    @staticmethod
-    def get_cached(cache: MutableMapping[K, V] | None, key: K) -> tuple[bool, V | None]:
-        if cache is None:
-            return False, None
-        if isinstance(cache, PromptCache):
-            if key not in cache._entries:
-                return False, None
-            return True, cache[key]
-        if key not in cache:
-            return False, None
-        value = cache.pop(key)
-        cache[key] = value
-        return True, value
-
-    @staticmethod
-    def store(cache: MutableMapping[K, V] | None, key: K, value: V) -> V:
-        if cache is None:
-            return value
-        if isinstance(cache, PromptCache):
-            cache._store_with_limit(key, value, cache._max_size)
-            return value
-        if key in cache:
-            del cache[key]
-        while len(cache) >= PromptCache.DEFAULT_MAX_SIZE:
-            del cache[next(iter(cache))]
-        PromptCache._eval_arrays(value)
-        cache[key] = value
-        return value
-
-    @staticmethod
-    def require_encoder(*encoders: Any) -> None:
-        if not encoders or any(encoder is None for encoder in encoders):
-            raise RuntimeError(PromptCache.RELEASED_ENCODER_MESSAGE)
-
     def _store_with_limit(self, key: K, value: V, limit: int) -> None:
         # Evict before mx.eval to avoid holding old and new embeddings at peak memory; a failed eval leaves the evicted slot empty.
         if key in self._entries:
@@ -111,6 +77,12 @@ class PromptCache(MutableMapping[K, V]):
             self._entries.popitem(last=False)
         PromptCache._eval_arrays(value)
         self._entries[key] = value
+
+    @staticmethod
+    def _iter_entries(entries: Mapping[K, V]) -> Iterator[tuple[K, V]]:
+        for key in tuple(entries):
+            if key in entries:
+                yield key, entries[key]
 
     @staticmethod
     def _eval_arrays(value: Any) -> None:
@@ -135,15 +107,11 @@ class _PromptCacheItemsView(ItemsView[K, V]):
     __slots__ = ()
 
     def __iter__(self) -> Iterator[tuple[K, V]]:
-        for key in tuple(self._mapping):
-            if key in self._mapping:
-                yield key, self._mapping[key]
+        return PromptCache._iter_entries(self._mapping)
 
 
 class _PromptCacheValuesView(ValuesView[V]):
     __slots__ = ()
 
     def __iter__(self) -> Iterator[V]:
-        for key in tuple(self._mapping):
-            if key in self._mapping:
-                yield self._mapping[key]
+        return (value for _, value in PromptCache._iter_entries(self._mapping))
