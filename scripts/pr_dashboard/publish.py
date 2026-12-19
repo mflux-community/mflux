@@ -52,28 +52,37 @@ def gh_graphql(query: str, variables: dict) -> dict:
     return data["data"]
 
 
-def branch_exists(repo: str, branch: str) -> bool:
-    """Return True if the branch exists. Refuse to touch a branch that holds anything but the
-    dashboard image, so a mis-set --branch (or a pre-existing work branch) is never overwritten."""
+def validated_branch_sha(repo: str, branch: str) -> str | None:
+    """Return the branch head SHA, or None if the branch is absent. Refuse to touch a branch
+    whose tree is anything but one regular file named pr-dashboard.png, so a mis-set --branch
+    (or a pre-existing work branch, or a directory named pr-dashboard.png) is never overwritten."""
     try:
         ref = gh_api("GET", f"repos/{repo}/git/ref/heads/{branch}")
     except RuntimeError as exc:
         if "Not Found" in str(exc) or "404" in str(exc):
-            return False
+            return None
         raise
-    commit = gh_api("GET", f"repos/{repo}/git/commits/{ref['object']['sha']}")
+    sha = ref["object"]["sha"]
+    commit = gh_api("GET", f"repos/{repo}/git/commits/{sha}")
     tree = gh_api("GET", f"repos/{repo}/git/trees/{commit['tree']['sha']}")
-    paths = {entry["path"] for entry in tree.get("tree", [])}
-    if paths - {"pr-dashboard.png"}:
+    entries = tree.get("tree", [])
+    if (
+        tree.get("truncated")
+        or len(entries) != 1
+        or any(
+            e.get("path") != "pr-dashboard.png" or e.get("type") != "blob" or e.get("mode") != "100644" for e in entries
+        )
+    ):
+        listing = sorted(f"{e.get('path')} ({e.get('type')})" for e in entries)
         raise RuntimeError(
-            f"branch '{branch}' holds files other than pr-dashboard.png ({sorted(paths)}); "
+            f"branch '{branch}' holds more than one regular file pr-dashboard.png ({listing}); "
             "refusing to overwrite it. Use a dedicated branch name."
         )
-    return True
+    return sha
 
 
 def publish_image(repo: str, png: Path, branch: str) -> str:
-    exists = branch_exists(repo, branch)
+    validated = validated_branch_sha(repo, branch)
     blob = gh_api(
         "POST",
         f"repos/{repo}/git/blobs",
@@ -88,10 +97,15 @@ def publish_image(repo: str, png: Path, branch: str) -> str:
         "POST", f"repos/{repo}/git/commits", {"message": "pr dashboard snapshot", "tree": tree["sha"], "parents": []}
     )
     sha = commit["sha"]
-    if exists:
-        gh_api("PATCH", f"repos/{repo}/git/refs/heads/{branch}", {"sha": sha, "force": True})
-    else:
+    if validated is None:
         gh_api("POST", f"repos/{repo}/git/refs", {"ref": f"refs/heads/{branch}", "sha": sha})
+        return sha
+    # The Git refs API has no compare-and-swap, so re-check the head just before the forced
+    # update. A push to this branch in that one-call window is the residual risk: the workflow
+    # lock stops overlapping publishers, and the branch is a dedicated, unprotected snapshot ref.
+    if validated_branch_sha(repo, branch) != validated:
+        raise RuntimeError(f"branch '{branch}' changed during publish; refusing the forced update")
+    gh_api("PATCH", f"repos/{repo}/git/refs/heads/{branch}", {"sha": sha, "force": True})
     return sha
 
 

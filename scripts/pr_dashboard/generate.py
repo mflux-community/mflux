@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -79,9 +80,41 @@ def check_name(entry: dict) -> str:
     return entry.get("name") or entry.get("context") or ""
 
 
+def latest_required(rollup: list[dict]) -> list[dict]:
+    """Keep only the newest entry per required check. GitHub keeps every rerun in the
+    rollup, so an old failure must not hide a newer success. Entries sort by start time;
+    entries without a time keep their rollup order."""
+    latest: dict[str, tuple[tuple[str, int], dict]] = {}
+    for index, entry in enumerate(rollup):
+        name = check_name(entry)
+        if name not in REQUIRED_CHECKS:
+            continue
+        key = (entry.get("startedAt") or "", index)
+        if name not in latest or key >= latest[name][0]:
+            latest[name] = (key, entry)
+    return [entry for _, entry in latest.values()]
+
+
+_MD_ENTITIES = {"<": "&lt;", ">": "&gt;", "&": "&amp;", "@": "&#64;"}
+
+
+def md_escape(text: str) -> str:
+    """Make contributor text inert in Markdown: no links, HTML, emphasis, mentions or table breaks."""
+    out = []
+    for char in " ".join(text.split()):
+        if char in _MD_ENTITIES:
+            out.append(_MD_ENTITIES[char])
+        elif char in "\\`*_{}[]()#+-!|~":
+            out.append("\\" + char)
+        else:
+            out.append(char)
+    # GFM autolinks bare URLs (http://, https://, www.), so break those markers too.
+    return re.sub(r"(?i)\b(www)\.", r"\1\\.", "".join(out).replace("://", "\\://"))
+
+
 def derive_ci(rollup: list[dict]) -> tuple[str, str]:
     """Return (dot_color, label) from the required CI checks only; bots are advisory."""
-    relevant = [e for e in rollup if check_name(e) in REQUIRED_CHECKS]
+    relevant = latest_required(rollup)
     if not relevant:
         return GREY, "no CI yet"
     states = [check_state(e) for e in relevant]
@@ -380,7 +413,7 @@ def render_md(data: dict, path: Path) -> None:
         "|---|---|---|---|---|---|---|",
     ]
     for r in data["rows"]:
-        title = trunc(r["title"], 60).replace("|", "\\|")
+        title = md_escape(trunc(r["title"], 60))
         lines.append(
             f"| [#{r['number']}]({r['url']}) | {title} | {r['author']} | {r['age']}d "
             f"| {r['ci_label']} | {REVIEW_WORD.get(r['review'], r['review'])} | {r['waiting']} |"

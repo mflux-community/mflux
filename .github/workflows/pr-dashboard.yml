@@ -14,10 +14,16 @@ permissions:
   contents: write
   pull-requests: read
   discussions: write
+  # generate.py reads statusCheckRollup (checks, statuses) and runs `gh run list` (actions).
+  actions: read
+  checks: read
+  statuses: read
 
+# Never cancel a run mid-publish: a cancelled run could stop between the branch update and
+# the discussion update. A newer run waits, and publishers never overlap.
 concurrency:
   group: pr-dashboard
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   dashboard:

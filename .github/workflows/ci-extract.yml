@@ -50,23 +50,10 @@ jobs:
           REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
           OWNER: ${{ github.repository_owner }}
-          GH_TOKEN: ${{ github.token }}
-          RUN_SHA: ${{ github.sha }}
         run: |
           if [ "$REPO" = "mflux-community/mflux" ] && [ "$EVENT" = "push" ]; then
-            # Per-SHA groups let runs finish out of commit order. Publish the shared
-            # manifest only while this commit is still the head of main, so an older
-            # run cannot replace a newer manifest.
-            # If the lookup itself fails, publish anyway (fail open): a missed update would
-            # leave the manifest stale until the next push.
-            HEAD_SHA=$(gh api "repos/$REPO/commits/main" --jq .sha || echo "$RUN_SHA")
-            if [ "$HEAD_SHA" = "$RUN_SHA" ]; then
-              echo "path=hf://buckets/mflux-community/ci" >> "$GITHUB_OUTPUT"
-              echo "sync=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "main moved to $HEAD_SHA; skipping manifest publish for $RUN_SHA"
-              echo "sync=false" >> "$GITHUB_OUTPUT"
-            fi
+            echo "path=hf://buckets/mflux-community/ci" >> "$GITHUB_OUTPUT"
+            echo "sync=true" >> "$GITHUB_OUTPUT"
           elif [ "$EVENT" = "workflow_dispatch" ]; then
             echo "path=hf://buckets/mflux-community/ci/dev/@${OWNER}" >> "$GITHUB_OUTPUT"
             echo "sync=true" >> "$GITHUB_OUTPUT"
@@ -81,6 +68,12 @@ jobs:
       # from the project's runtime dependency floor.
       # No --delete flag: adding one would apply to the whole bucket path, including
       # the dev/@<owner> subtree on canonical, not just this run's own destination.
+      # Per-SHA groups let runs finish out of commit order. For a push, the head-of-main
+      # check runs immediately before the sync, and it fails closed: if the lookup fails or
+      # main moved, this run skips the publish, and the next push republishes. The Hugging
+      # Face bucket has no compare-and-swap, so a merge that lands in the few seconds between
+      # this check and the sync can still be overwritten by this older run. The next push
+      # to main repairs it.
       - name: Sync to HF bucket
         if: steps.dest.outputs.sync == 'true'
         env:
@@ -88,6 +81,25 @@ jobs:
           # Routed through env rather than expanded into the script; the value is
           # built from repo/owner names today, the hygiene keeps it that way.
           DEST: ${{ steps.dest.outputs.path }}
-        run: >
-          uvx --from 'huggingface_hub>=1.13,<2'
-          hf sync .ci_cache "$DEST"
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          RUN_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$EVENT" = "push" ]; then
+            HEAD_SHA=""
+            for attempt in 1 2 3; do
+              HEAD_SHA=$(gh api "repos/$REPO/commits/main" --jq .sha) && break
+              HEAD_SHA=""
+              sleep 5
+            done
+            if [ -z "$HEAD_SHA" ]; then
+              echo "::warning::Could not read the head of main; skipping manifest publish for $RUN_SHA"
+              exit 0
+            fi
+            if [ "$HEAD_SHA" != "$RUN_SHA" ]; then
+              echo "main moved to $HEAD_SHA; skipping manifest publish for $RUN_SHA"
+              exit 0
+            fi
+          fi
+          uvx --from 'huggingface_hub>=1.13,<2' hf sync .ci_cache "$DEST"
