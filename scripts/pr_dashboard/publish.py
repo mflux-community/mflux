@@ -52,7 +52,28 @@ def gh_graphql(query: str, variables: dict) -> dict:
     return data["data"]
 
 
+def branch_exists(repo: str, branch: str) -> bool:
+    """Return True if the branch exists. Refuse to touch a branch that holds anything but the
+    dashboard image, so a mis-set --branch (or a pre-existing work branch) is never overwritten."""
+    try:
+        ref = gh_api("GET", f"repos/{repo}/git/ref/heads/{branch}")
+    except RuntimeError as exc:
+        if "Not Found" in str(exc) or "404" in str(exc):
+            return False
+        raise
+    commit = gh_api("GET", f"repos/{repo}/git/commits/{ref['object']['sha']}")
+    tree = gh_api("GET", f"repos/{repo}/git/trees/{commit['tree']['sha']}")
+    paths = {entry["path"] for entry in tree.get("tree", [])}
+    if paths - {"pr-dashboard.png"}:
+        raise RuntimeError(
+            f"branch '{branch}' holds files other than pr-dashboard.png ({sorted(paths)}); "
+            "refusing to overwrite it. Use a dedicated branch name."
+        )
+    return True
+
+
 def publish_image(repo: str, png: Path, branch: str) -> str:
+    exists = branch_exists(repo, branch)
     blob = gh_api(
         "POST",
         f"repos/{repo}/git/blobs",
@@ -67,9 +88,9 @@ def publish_image(repo: str, png: Path, branch: str) -> str:
         "POST", f"repos/{repo}/git/commits", {"message": "pr dashboard snapshot", "tree": tree["sha"], "parents": []}
     )
     sha = commit["sha"]
-    try:
+    if exists:
         gh_api("PATCH", f"repos/{repo}/git/refs/heads/{branch}", {"sha": sha, "force": True})
-    except RuntimeError:
+    else:
         gh_api("POST", f"repos/{repo}/git/refs", {"ref": f"refs/heads/{branch}", "sha": sha})
     return sha
 

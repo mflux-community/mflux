@@ -57,7 +57,9 @@ jobs:
             # Per-SHA groups let runs finish out of commit order. Publish the shared
             # manifest only while this commit is still the head of main, so an older
             # run cannot replace a newer manifest.
-            HEAD_SHA=$(gh api "repos/$REPO/commits/main" --jq .sha)
+            # If the lookup itself fails, publish anyway (fail open): a missed update would
+            # leave the manifest stale until the next push.
+            HEAD_SHA=$(gh api "repos/$REPO/commits/main" --jq .sha || echo "$RUN_SHA")
             if [ "$HEAD_SHA" = "$RUN_SHA" ]; then
               echo "path=hf://buckets/mflux-community/ci" >> "$GITHUB_OUTPUT"
               echo "sync=true" >> "$GITHUB_OUTPUT"

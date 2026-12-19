@@ -165,8 +165,13 @@ pr-dashboard:
 # Refresh the live "PR Dashboard" discussion now (generates, then publishes).
 # The scheduled workflow does this every 15 min; this is the manual equivalent.
 pr-dashboard-publish:
-    uv run --no-sync python scripts/pr_dashboard/generate.py --out zz_scriv/pr-dashboard-out
-    uv run --no-sync python scripts/pr_dashboard/publish.py --out zz_scriv/pr-dashboard-out
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # Own staging directory per run: the PNG and Markdown published together always match.
+    out="$(mktemp -d)"
+    trap 'rm -rf "$out"' EXIT
+    uv run --no-sync python scripts/pr_dashboard/generate.py --out "$out"
+    uv run --no-sync python scripts/pr_dashboard/publish.py --out "$out"
 
 # Remove the virtual environment
 clean:
