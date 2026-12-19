@@ -26,9 +26,7 @@ class LoRASaver:
             fused = isinstance(layer, FusedLoRALinear)
             base = layer.base_linear if fused else layer.linear
             adapters = layer.loras if fused else [layer]
-            measured = kept is not None and all(
-                isinstance(adapter, LoRALinear) and adapter.dora_scale is None for adapter in adapters
-            )
+            measured = kept is not None and all(isinstance(adapter, LoRALinear) for adapter in adapters)
             before = dense_weight(base, dtype=mx.float32) if measured else None
             source = LoRASaver._stored_weight(dense_weights, path) if dense_weights is not None else None
             folded = LoRASaver._fold_before_quantizing(base, adapters, source, path=path)
@@ -63,7 +61,11 @@ class LoRASaver:
         # over layers, overlap[0] / overlap[1] is the share of the update the baked model applies:
         # whatever falls under half a step of the stored dtype or of the quantization grid rounds
         # away. The rank-256 viggle_turbo LoRA for Qwen-Image-2.1 kept 66% of itself on bfloat16 weights.
-        delta = sum(LoRASaver._lora_delta(adapter, dtype=mx.float32) for adapter in adapters)
+        # A DoRA's update depends on the weight it lands on, so each adapter sees the ones before it.
+        delta, current = mx.zeros_like(before), before
+        for adapter in adapters:
+            step = adapter.scale * adapter.delta_weight(base_weight=current, dtype=mx.float32)
+            delta, current = delta + step, current + step
         moved = after.astype(mx.float32) - before.astype(mx.float32)
         along, length = mx.sum(moved * delta), mx.sum(delta * delta)
         mx.eval(along, length)
@@ -122,7 +124,9 @@ class LoRASaver:
             delta = lora_layer.scale * lora_layer.delta_weight(base_weight=dense_weight(base_linear))
         else:
             delta = LoRASaver._lora_delta(lora_layer)
-        return LoRASaver._bake_delta_into_linear(base_linear, delta, path=path, upgraded=upgraded)
+        return LoRASaver._bake_delta_into_linear(
+            base_linear, delta, path=path, upgraded=upgraded, sum_in_float32=lora_layer.dora_scale is not None
+        )
 
     @staticmethod
     def _lora_delta(lora_layer: LoRALinear, dtype: mx.Dtype | None = None) -> mx.array:
@@ -281,6 +285,7 @@ class LoRASaver:
         delta: mx.array,
         path: str = "",
         upgraded: list[str] | None = None,
+        sum_in_float32: bool = False,
     ) -> nn.Module:
         # Every exit from here is either a merged layer or an exception: returning the
         # untouched base instead would hand back a model that silently generates without
@@ -294,7 +299,12 @@ class LoRASaver:
         if base_weight.shape != delta.shape:
             raise LoRASaver._shape_mismatch(at, base_weight.shape, delta.shape)
 
-        merged = base_weight + delta.astype(base_weight.dtype)
+        if sum_in_float32:
+            # A DoRA that shrinks a row nearly cancels the base, so a delta rounded to bf16 first
+            # leaves a wrong remainder. The sum is rounded once instead.
+            merged = (base_weight.astype(mx.float32) + delta.astype(mx.float32)).astype(base_weight.dtype)
+        else:
+            merged = base_weight + delta.astype(base_weight.dtype)
         bias = getattr(base_linear, "bias", None)
 
         try:

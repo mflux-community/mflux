@@ -206,3 +206,39 @@ def test_dora_and_a_plain_lora_on_one_layer_without_baking_keep_the_whole_update
     # float32 input keeps the output in float32, so the check sees the update and not the bf16 output grid
     actual_delta = (np.array(model.proj(mx.array(x))) - x @ base.T).T
     assert np.allclose(actual_delta, expected_delta, rtol=0.05, atol=2e-4)
+
+
+@pytest.mark.parametrize("bake_lora", [True, False])
+def test_dora_factors_for_another_input_size_are_an_error(tmp_path, bake_lora):
+    # lora_A has one input column: the (OUT, 1) product used to broadcast over all IN columns of the base
+    adapter = tmp_path / "dora.safetensors"
+    mx.save_safetensors(
+        str(adapter),
+        {
+            "proj.lora_A.weight": mx.ones((RANK, 1)),
+            "proj.lora_B.weight": mx.ones((OUT, RANK)),
+            "proj.dora_scale": mx.ones((OUT, 1)),
+        },
+    )
+    model = _model(np.ones((OUT, IN), dtype=np.float32))
+    with pytest.raises(ValueError, match="shape mismatch"):
+        LoRALoader.load_and_apply_lora(_mapping(), model, [str(adapter)], [1.0], bake_lora=bake_lora)
+        model.proj(mx.ones((1, IN)))
+
+
+def test_baking_a_dora_that_nearly_cancels_a_bf16_base_keeps_the_remainder(tmp_path):
+    adapter = tmp_path / "dora.safetensors"
+    magnitude = 2**-10 * IN**0.5
+    mx.save_safetensors(
+        str(adapter),
+        {
+            "proj.lora_A.weight": mx.zeros((RANK, IN)),
+            "proj.lora_B.weight": mx.zeros((OUT, RANK)),
+            "proj.dora_scale": mx.full((OUT, 1), magnitude),
+        },
+    )
+    model = _model(np.ones((OUT, IN), dtype=np.float32))
+    model.proj.weight = model.proj.weight.astype(mx.bfloat16)
+    LoRALoader.load_and_apply_lora(_mapping(), model, [str(adapter)], [1.0])
+    assert model.proj.weight.dtype == mx.bfloat16
+    assert np.allclose(np.array(model.proj.weight.astype(mx.float32)), 2**-10, rtol=0.01)

@@ -37,6 +37,7 @@ class _Ideogram46Core(nn.Module):
         bake_lora: bool = True,
     ):
         super().__init__()
+        self.bake_lora = bake_lora
         Ideogram46Initializer.init(
             model=self,
             quantize=quantize,
@@ -144,7 +145,11 @@ class _Ideogram46Core(nn.Module):
             lora_paths=self.lora_paths,
             lora_scales=self.lora_scales,
             generation_time=time_steps.format_dict["elapsed"],
-            generation_parameters=VAEDecodeOptions.generation_parameters(self),
+            generation_parameters={
+                **VAEDecodeOptions.generation_parameters(self),
+                # Merged and runtime LoRAs give different images, so a LoRA run records which one it used.
+                **({"bake_lora": self.bake_lora} if self.lora_paths else {}),
+            },
         )
 
     def _embed_prompt(self, prompt: str, inputs: dict[str, Any]) -> mx.array:

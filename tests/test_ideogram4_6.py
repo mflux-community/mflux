@@ -361,6 +361,20 @@ def test_generate_image_returns_the_requested_size_and_encodes_a_prompt_once():
 
 
 @pytest.mark.fast
+@pytest.mark.parametrize("bake_lora", [True, False])
+def test_the_metadata_of_a_lora_run_records_whether_it_was_baked(bake_lora):
+    model = _Support.tiny_model(Ideogram46)
+    model.bake_lora = bake_lora
+    with patch("mflux.models.ideogram4_6.variants.ideogram4_6_core.AppleSiliconUtil.is_m1_or_m2", return_value=True):
+        plain = model.generate_image(seed=1, prompt="a cup", num_inference_steps=1, height=256, width=256)
+        model.lora_paths, model.lora_scales = ["anime.safetensors"], [1.0]
+        adapted = model.generate_image(seed=1, prompt="a cup", num_inference_steps=1, height=256, width=256)
+
+    assert "bake_lora" not in plain.generation_parameters
+    assert adapted.generation_parameters["bake_lora"] is bake_lora
+
+
+@pytest.mark.fast
 def test_a_released_text_encoder_still_serves_the_cached_prompt_and_names_the_cause_otherwise():
     model = _Support.tiny_model(Ideogram46)
     with patch("mflux.models.ideogram4_6.variants.ideogram4_6_core.AppleSiliconUtil.is_m1_or_m2", return_value=True):

@@ -40,6 +40,15 @@ def test_fused_comfyui_attention_keys_land_on_the_split_projections():
     }
 
 
+@pytest.mark.parametrize("matrix", ["lora_A", "lora_B", "lora_down", "lora_up"])
+def test_peft_default_adapter_keys_match_split_and_fused_targets(matrix):
+    for name, path in (("to_q", "to_q"), ("to_out.0", "to_out.0"), ("o", "to_out.0")):
+        key = f"transformer.layers.0.attention.{name}.{matrix}.default.weight"
+        assert _resolve(key) == f"layers.0.attention.{path}"
+    assert _resolve(f"diffusion_model.layers.0.attention.qkv.{matrix}.default.weight") == "layers.0.attention.to_q"
+    assert _resolve(f"transformer.layers.0.feed_forward.w2.{matrix}.default.weight") == "layers.0.feed_forward.w2"
+
+
 class _Attention(nn.Module):
     def __init__(self):
         super().__init__()
