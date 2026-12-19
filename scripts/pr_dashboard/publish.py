@@ -1,10 +1,11 @@
 """Publish the generated PR dashboard to GitHub.
 
 Writes the PNG to a single-commit orphan branch (default `pr-dashboard`) via the Git Data
-API, then updates the body of the pinned "PR Dashboard" discussion to embed the image plus
-a markdown table fallback. This is the WRITE step; generate.py is read-only.
+API, then updates the body of the "PR Dashboard" discussion to embed the image plus
+a markdown table fallback. GitHub's GraphQL API has no pin mutation, so a maintainer pins
+the discussion once by hand in the web UI. This is the WRITE step; generate.py is read-only.
 
-Used by the scheduled workflow and by `just pr-dashboard --publish`. Requires a token with
+Used by the scheduled workflow and by `just pr-dashboard-publish`. Requires a token with
 contents:write and discussions:write on the repo (the workflow's GITHUB_TOKEN has both).
 
 Usage:

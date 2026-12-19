@@ -1,4 +1,4 @@
-"""Generate the mflux PR dashboard: a single-screen PNG (+ HTML + JSON) of open PRs.
+"""Generate the mflux PR dashboard: a single-screen PNG (+ HTML + MD + JSON) of open PRs.
 
 Read-only against GitHub via the `gh` CLI. Renders with matplotlib (already a runtime
 dependency), so there is nothing extra to install locally or in CI.
@@ -6,7 +6,7 @@ dependency), so there is nothing extra to install locally or in CI.
 Usage:
     python scripts/pr_dashboard/generate.py --repo mflux-community/mflux --out DIR
 
-Writes DIR/pr-dashboard.png, DIR/pr-dashboard.html, DIR/pr-dashboard.json and prints
+Writes DIR/pr-dashboard.png, DIR/pr-dashboard.html, DIR/pr-dashboard.md, DIR/pr-dashboard.json and prints
 a one-line summary. The scheduled workflow and `just pr-dashboard` both call this.
 """
 
@@ -56,8 +56,10 @@ def check_state(entry: dict) -> str:
         status = (entry.get("status") or "").upper()
         if conclusion in {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"}:
             return "failure"
-        if conclusion in {"SUCCESS", "NEUTRAL", "SKIPPED"}:
+        if conclusion in {"SUCCESS", "NEUTRAL"}:
             return "success"
+        if conclusion == "SKIPPED":
+            return "skipped"  # a skipped required check is not green
         if conclusion == "CANCELLED":
             return "cancelled"
         if conclusion == "ACTION_REQUIRED" or status != "COMPLETED":
@@ -90,6 +92,8 @@ def derive_ci(rollup: list[dict]) -> tuple[str, str]:
         return YELLOW, "incomplete"
     if "pending" in states:
         return YELLOW, "pending"
+    if "skipped" in states:
+        return YELLOW, "skipped"
     if all(s == "success" for s in states):
         return GREEN, "passing"
     if "cancelled" in states:
@@ -100,9 +104,10 @@ def derive_ci(rollup: list[dict]) -> tuple[str, str]:
 def derive_waiting(ci_label: str, review: str, labels: list[str], draft: bool) -> str:
     if draft:
         return "draft"
-    if ci_label in {"pending", "incomplete", "no CI yet"}:
+    # Cancelled and skipped required checks need a maintainer re-run, not author changes.
+    if ci_label in {"pending", "incomplete", "no CI yet", "cancelled", "skipped"}:
         return "CI / approval"
-    if ci_label in {"failing", "cancelled", "unknown"}:
+    if ci_label in {"failing", "unknown"}:
         return "author (CI)"
     if review == "CHANGES_REQUESTED" or "fixes-requested" in labels:
         return "author (changes)"
