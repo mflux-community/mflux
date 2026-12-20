@@ -21,6 +21,13 @@ from mflux.utils.generated_image import GeneratedImage
 DEFAULT_MODEL = "kandinsky-imagesr-2.0"
 FAMILY_MODELS = ("kandinsky-imagesr-2.0-flash",)
 
+# Accepted so shared scripts keep working, but not honored: the warning and the mflux-capabilities dump both read it.
+_OWN_TILING = "Kandinsky ImageSR does its own tiling; --overlap sets the tile overlap."
+IGNORED_OPTIONS = {
+    "--vae-tiling": _OWN_TILING,
+    "--vae-tile-size": _OWN_TILING,
+}
+
 SUPPORTED_IMAGE_SUFFIXES = {
     ".bmp",
     ".gif",
@@ -152,6 +159,7 @@ class KandinskyImageSRCommand:
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    CommandLineParser.warn_ignored_options(IGNORED_OPTIONS)
 
     image_paths = KandinskyImageSRCommand.expand_image_paths(args.image_path)
     if not image_paths:
