@@ -20,8 +20,9 @@ PR cannot merge. Approving the runs is a maintainer action; this skill does it.
 
 ## Instructions
 
-Run the justfile recipe. It approves only runs whose head SHA matches a currently open PR,
-so stale snapshots from earlier pushes are left alone:
+Run the justfile recipe. It binds each approval to one open PR. The run must be a
+`pull_request` run with the PR's head SHA, head repository and head branch. The recipe reads
+the PR head again just before it approves, so stale snapshots and PRs that moved are left alone:
 
 ```sh
 just approve-new-contributors
@@ -34,15 +35,22 @@ If `just` is unavailable, do it directly with `gh`:
 ```sh
 set -euo pipefail
 repo="mflux-community/mflux"
-open_shas=$(gh pr list -R "$repo" --state open --limit 1000 --json headRefOid --jq '.[].headRefOid')
-runs=$(gh run list -R "$repo" --status action_required --limit 1000 --json databaseId,headSha \
-  --jq '.[] | "\(.databaseId) \(.headSha)"')
-while read -r id sha; do
-  [ -z "$id" ] && continue
-  if [ -n "$open_shas" ] && echo "$open_shas" | grep -qFx "$sha"; then
-    gh api "repos/$repo/actions/runs/$id/approve" -X POST && echo "approved $id"
-  fi
-done <<< "$runs"
+# Checked assignments: a failed gh call aborts the script instead of looping over nothing.
+prs=$(gh pr list -R "$repo" --state open --limit 1000 --json number --jq '.[].number')
+for pr in $prs; do
+  info=$(gh pr view "$pr" -R "$repo" --json headRefOid,headRefName,headRepository,headRepositoryOwner \
+    --jq '[.headRefOid, .headRefName, (.headRepositoryOwner.login + "/" + .headRepository.name)] | @tsv')
+  IFS=$'\t' read -r sha branch head_repo <<< "$info"
+  # The branch name comes from the contributor: pass it to jq as data (--arg), never as query text.
+  runs=$(gh api "repos/$repo/actions/runs?status=action_required&event=pull_request&head_sha=$sha&per_page=100" \
+    | jq -r --arg sha "$sha" --arg branch "$branch" --arg repo "$head_repo" \
+      '.workflow_runs[] | select(.head_sha == $sha and .head_branch == $branch and .head_repository.full_name == $repo) | .id')
+  for id in $runs; do
+    # Re-read the PR head just before approving.
+    [ "$(gh pr view "$pr" -R "$repo" --json state,headRefOid --jq '.state + " " + .headRefOid')" = "OPEN $sha" ] || continue
+    gh api "repos/$repo/actions/runs/$id/approve" -X POST && echo "approved $id (PR #$pr)"
+  done
+done
 ```
 
 ## After approving
