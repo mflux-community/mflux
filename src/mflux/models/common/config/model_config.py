@@ -1280,7 +1280,7 @@ AVAILABLE_MODELS = {
         mflux_repo_missing=("q3",),
     ),
     "kandinsky-imagesr-2.0": ModelConfig(
-        priority=43,
+        priority=45,
         aliases=["kandinsky-imagesr-2.0", "kandinsky-imagesr", "imagesr-2.0", "imagesr"],
         model_name="kandinskylab/Kandinsky-ImageSR-2.0",
         base_model=None,
@@ -1292,7 +1292,7 @@ AVAILABLE_MODELS = {
         requires_sigma_shift=False,
     ),
     "kandinsky-imagesr-2.0-flash": ModelConfig(
-        priority=44,
+        priority=46,
         aliases=["kandinsky-imagesr-2.0-flash", "kandinsky-imagesr-flash", "imagesr-2.0-flash", "imagesr-flash"],
         model_name="kandinskylab/Kandinsky-ImageSR-2.0-Flash",
         base_model=None,

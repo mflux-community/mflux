@@ -4,6 +4,8 @@ from argparse import Namespace
 from pathlib import Path
 
 from mflux.callbacks.callback_manager import CallbackManager
+from mflux.callbacks.shutdown_state import ShutdownState
+from mflux.cli.graceful_shutdown import GracefulShutdown
 from mflux.cli.parser.parsers import CommandLineParser
 from mflux.models.common.config.model_config import ModelConfig
 from mflux.models.common.resolution.config_resolution import ConfigResolution
@@ -146,6 +148,7 @@ class KandinskyImageSRCommand:
         return None
 
 
+@GracefulShutdown.cli_entrypoint
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
@@ -171,6 +174,7 @@ def main() -> None:
 
     try:
         for image_path in image_paths:
+            ShutdownState.raise_if_requested()  # A stop during the last image's save ends here.
             result = KandinskyImageSRCommand.generate(model, run_args, image_path=image_path)
             result.save(
                 run_args.output.format(seed=0, image_name=image_path.stem),
