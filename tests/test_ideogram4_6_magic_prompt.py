@@ -585,13 +585,18 @@ def test_an_empty_prompt_from_stdin_ends_the_command_with_its_message(monkeypatc
 
 
 @pytest.mark.parametrize(
-    ("caption", "missing"),
+    ("caption", "edit", "missing"),
     [
-        ("{}", ("compositional_deconstruction",)),
-        ('{"compositional_deconstruction":{"background":"snow"}}', ("compositional_deconstruction.elements",)),
-        ('{"compositional_deconstruction":{"background":"snow","elements":[]}}', ()),
+        ("{}", False, ("compositional_deconstruction",)),
+        ('{"instruction_caption":null}', False, ("compositional_deconstruction",)),
+        ('{"instruction_caption":{}}', False, ("compositional_deconstruction",)),
+        ("{}", True, ("instruction_caption",)),
+        ('{"instruction_caption":null}', True, ("instruction_caption",)),
+        ('{"compositional_deconstruction":{"background":"snow"}}', False, ("compositional_deconstruction.elements",)),
+        ('{"compositional_deconstruction":{"background":"snow","elements":[]}}', False, ()),
         (
             '{"instruction_caption":{"high_level_instruction":"make it red"}}',
+            True,
             (
                 "instruction_caption.content_change_instructions",
                 "instruction_caption.content_that_stay_the_same",
@@ -601,8 +606,8 @@ def test_an_empty_prompt_from_stdin_ends_the_command_with_its_message(monkeypatc
         ),
     ],
 )
-def test_the_parts_a_caption_must_have_are_named_when_the_llm_leaves_them_out(caption, missing):
-    assert Ideogram46MagicPromptText.missing_parts(caption) == missing
+def test_the_parts_a_caption_must_have_are_named_when_the_llm_leaves_them_out(caption, edit, missing):
+    assert Ideogram46MagicPromptText.missing_parts(caption, edit=edit) == missing
 
 
 def test_an_expansion_carries_the_missing_parts_of_its_caption():
@@ -610,6 +615,13 @@ def test_an_expansion_carries_the_missing_parts_of_its_caption():
     prompts = {key: key for key in Ideogram46MagicPromptText.SYSTEM_PROMPT_KEYS}
     expansion = Ideogram46MagicPromptText.expand(lambda *_: next(answers), prompts, "a fox")
     assert expansion.caption == "{}" and expansion.missing == ("compositional_deconstruction",)
+
+
+def test_a_text_to_image_answer_with_an_empty_instruction_caption_is_reported_not_raised():
+    answers = iter(['{"prompt":"a brief"}', '{"instruction_caption":null}'])
+    prompts = {key: key for key in Ideogram46MagicPromptText.SYSTEM_PROMPT_KEYS}
+    expansion = Ideogram46MagicPromptText.expand(lambda *_: next(answers), prompts, "a fox")
+    assert expansion.missing == ("compositional_deconstruction",)
 
 
 @pytest.mark.parametrize(("missing", "warned"), [(("compositional_deconstruction",), True), ((), False)])

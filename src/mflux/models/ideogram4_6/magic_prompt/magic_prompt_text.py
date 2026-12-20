@@ -58,7 +58,7 @@ class Ideogram46MagicPromptText:
             images = [text.shrink_reference(image) for image in reference_images]
             answer = generate(system_prompts[text.IMAGE_TO_IMAGE], text.image_to_image_user_text(prompt, sizes), images)
             caption = text.parse_instruction_caption(answer)
-            return Ideogram46Expansion(caption=caption, brief=None, missing=text.missing_parts(caption))
+            return Ideogram46Expansion(caption=caption, brief=None, missing=text.missing_parts(caption, edit=True))
         brief = text.parse_brief(
             generate(system_prompts[text.TEXT_TO_IMAGE_BRIEF], text.text_to_image_user_turn(aspect_ratio, prompt), [])
         )
@@ -66,7 +66,7 @@ class Ideogram46MagicPromptText:
             system_prompts[text.TEXT_TO_IMAGE_CAPTION], text.text_to_image_user_turn(aspect_ratio, brief), []
         )
         caption = text.parse_text_to_image_caption(answer)
-        return Ideogram46Expansion(caption=caption, brief=brief, missing=text.missing_parts(caption))
+        return Ideogram46Expansion(caption=caption, brief=brief, missing=text.missing_parts(caption, edit=False))
 
     @staticmethod
     def load_system_prompts(path: str) -> dict[str, str]:
@@ -180,12 +180,14 @@ class Ideogram46MagicPromptText:
         return Ideogram46MagicPromptText._minified({"instruction_caption": ordered})
 
     @staticmethod
-    def missing_parts(caption: str) -> tuple[str, ...]:
+    def missing_parts(caption: str, edit: bool) -> tuple[str, ...]:
         # The parts Ideogram's CaptionVerifier says "must exist". Its pipeline refuses a caption without them;
         # here the caller decides, and the command warns.
         data = json.loads(caption)
-        if "instruction_caption" in data:
-            instruction = data["instruction_caption"]
+        if edit:
+            instruction = data.get("instruction_caption")
+            if not isinstance(instruction, dict):
+                return ("instruction_caption",)
             return tuple(
                 f"instruction_caption.{key}"
                 for key in Ideogram46MagicPromptText.INSTRUCTION_KEY_ORDER
