@@ -127,7 +127,9 @@ class Ideogram46MagicPrompt:
                 self.processor, expansion.caption, add_generation_prompt=not reference_images
             )
         except ValueError as error:
-            raise RuntimeError(f"The magic prompt wrote a caption the image model cannot read: {error}") from error
+            raise RuntimeError(
+                f"The magic prompt wrote a caption the image model cannot read: {error}. Another seed gives another caption."
+            ) from error
         return expansion
 
     def _generate(self, system_prompt: str, user_text: str, images: list[Image.Image], rng: np.random.Generator) -> str:
