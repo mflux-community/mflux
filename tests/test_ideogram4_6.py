@@ -3,6 +3,7 @@ import json
 import pathlib
 import sys
 import weakref
+from contextlib import nullcontext
 from unittest.mock import patch
 
 import mlx.core as mx
@@ -15,8 +16,10 @@ from mlx.utils import tree_flatten
 from mflux.callbacks.callback_registry import CallbackRegistry
 from mflux.cli.defaults import defaults as ui_defaults
 from mflux.models.common.config import ModelConfig
+from mflux.models.common.lora.layer.linear_lora_layer import LoRALinear
 from mflux.models.common.resolution.config_resolution import ConfigResolution
 from mflux.models.common.vae.block_decoder import VAEBlockDecoder
+from mflux.models.common.weights.saving.model_saver import ModelSaver
 from mflux.models.ideogram4.weights.ideogram4_weight_mapping import Ideogram4WeightMapping
 from mflux.models.ideogram4_6 import Ideogram46, Ideogram46Edit
 from mflux.models.ideogram4_6.cli import ideogram4_6_edit_generate, ideogram4_6_generate
@@ -372,6 +375,41 @@ def test_the_metadata_of_a_lora_run_records_whether_it_was_baked(bake_lora):
 
     assert "bake_lora" not in plain.generation_parameters
     assert adapted.generation_parameters["bake_lora"] is bake_lora
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("write_fails", [False, True])
+def test_saving_records_that_the_runtime_adapters_are_now_baked(tmp_path, write_fails):
+    model = _Support.tiny_model(Ideogram46)
+    model.vae = model.text_encoder = None  # Only the transformer carries adapters.
+    model.bake_lora = False
+    name, linear = next((n, m) for n, m in model.transformer.named_modules() if isinstance(m, nn.Linear))
+    parent_path, _, leaf = name.rpartition(".")
+    setattr(dict(model.transformer.named_modules())[parent_path], leaf, LoRALinear.from_linear(linear, r=2))
+
+    with (
+        patch.object(ModelSaver, "_save_tokenizer"),
+        patch.object(ModelSaver, "_save_weights", side_effect=OSError("disk full") if write_fails else None),
+        pytest.raises(OSError, match="disk full") if write_fails else nullcontext(),
+    ):
+        model.save_model(str(tmp_path))
+
+    assert not any(isinstance(module, LoRALinear) for _, module in model.named_modules())
+    assert model.bake_lora is True
+
+
+@pytest.mark.fast
+def test_a_save_refused_before_baking_keeps_the_runtime_record(tmp_path):
+    model = _Support.tiny_model(Ideogram46)
+    model.bake_lora = False
+    name, linear = next((n, m) for n, m in model.transformer.named_modules() if isinstance(m, nn.Linear))
+    parent_path, _, leaf = name.rpartition(".")
+    setattr(dict(model.transformer.named_modules())[parent_path], leaf, LoRALinear.from_linear(linear, r=2))
+
+    with patch.object(ModelSaver, "save_model", side_effect=ValueError("refused")), pytest.raises(ValueError):
+        model.save_model(str(tmp_path))
+
+    assert model.bake_lora is False
 
 
 @pytest.mark.fast
