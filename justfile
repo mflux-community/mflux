@@ -156,23 +156,6 @@ approve-new-contributors:
     done <<< "$runs"
     echo "Done: $approved approved, $skipped skipped (stale or ineligible)."
 
-# Generate the PR dashboard locally (read-only preview, no GitHub writes).
-# Output: zz_scriv/pr-dashboard-out/pr-dashboard.png (+ .html, .md, .json).
-pr-dashboard:
-    uv run --no-sync python scripts/pr_dashboard/generate.py --out zz_scriv/pr-dashboard-out
-    @echo "🖼️  Open zz_scriv/pr-dashboard-out/pr-dashboard.png (or .html) to view."
-
-# Refresh the live "PR Dashboard" discussion now (generates, then publishes).
-# The scheduled workflow does this every 15 min; this is the manual equivalent.
-pr-dashboard-publish:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    # Own staging directory per run: the PNG and Markdown published together always match.
-    out="$(mktemp -d)"
-    trap 'rm -rf "$out"' EXIT
-    uv run --no-sync python scripts/pr_dashboard/generate.py --out "$out"
-    uv run --no-sync python scripts/pr_dashboard/publish.py --out "$out"
-
 # Remove the virtual environment
 clean:
     @echo "🧼 Cleaning up venv."
