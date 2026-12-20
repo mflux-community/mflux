@@ -26,6 +26,11 @@ from mflux.models.flux3.weights.flux3_weight_definition import (
 )
 from mflux.models.iris.model.iris_transformer.iris_transformer import IrisTransformer
 from mflux.models.iris.weights.iris_weight_definition import IrisTurboWeightDefinition, IrisWeightDefinition
+from mflux.models.kandinsky_imagesr.model.kandinsky_imagesr_transformer.transformer import KandinskyImageSRTransformer
+from mflux.models.kandinsky_imagesr.weights.kandinsky_imagesr_weight_definition import (
+    KandinskyImageSRFlashWeightDefinition,
+    KandinskyImageSRWeightDefinition,
+)
 from mflux.models.ming_image.weights.ming_image_weight_definition import MingImageWeightDefinition
 from mflux.models.moss_image.model.moss_image_transformer.moss_image_transformer import MOSSImageTransformer
 from mflux.models.moss_image.weights.moss_image_weight_definition import MOSSImageWeightDefinition
@@ -132,6 +137,8 @@ class _Component:
         ("fibo2_vae", _Component.of(Fibo2WeightDefinition, "vae")),
         ("sensenova_u15_transformer", SenseNovaWeightDefinition.source_transformer()),
         ("sensenova_u15_text_encoder", SenseNovaWeightDefinition.source_text_encoder()),
+        ("kandinsky_imagesr_2_0_transformer", _Component.of(KandinskyImageSRWeightDefinition, "transformer")),
+        ("kandinsky_imagesr_2_0_flash_transformer", _Component.of(KandinskyImageSRFlashWeightDefinition, "transformer")),
     ],
 )
 def test_an_official_checkpoint_carries_every_required_weight(fixture, component):
@@ -178,6 +185,16 @@ class _Placement:
         ("fibo2_transformer", _Component.of(Fibo2WeightDefinition, "transformer"), Fibo2Transformer),
         ("sensenova_u15_transformer", SenseNovaWeightDefinition.source_transformer(), SenseNovaTransformer),
         ("sensenova_u15_text_encoder", SenseNovaWeightDefinition.source_text_encoder(), SenseNovaTextEncoder),
+        (
+            "kandinsky_imagesr_2_0_transformer",
+            _Component.of(KandinskyImageSRWeightDefinition, "transformer"),
+            KandinskyImageSRTransformer,
+        ),
+        (
+            "kandinsky_imagesr_2_0_flash_transformer",
+            _Component.of(KandinskyImageSRFlashWeightDefinition, "transformer"),
+            lambda: KandinskyImageSRTransformer(num_visual_blocks=47, flash=True),
+        ),
     ],
 )  # fmt: skip
 def test_a_transformer_has_a_place_for_every_weight_of_its_official_checkpoint(fixture, component, build):

@@ -420,6 +420,24 @@ OVERLAY: dict[str, tuple[str, str, str, list[str], list[str], str, list[str] | N
     "anima-base": ("image", "anima", "anima-base", ["mflux-generate-anima"], [], "active", ANIMA_QUANTS),
     "seedvr2-3b": ("video-upscale", "seedvr2", "seedvr2-3b", ["mflux-upscale-seedvr2"], [], "active", STANDARD_QUANTS),
     "seedvr2-7b": ("video-upscale", "seedvr2", "seedvr2-7b", ["mflux-upscale-seedvr2"], [], "active", STANDARD_QUANTS),
+    "kandinsky-imagesr-2.0": (
+        "image-upscale",
+        "kandinsky-imagesr",
+        "kandinsky-imagesr-2.0",
+        ["mflux-upscale-kandinsky-imagesr"],
+        [],
+        "active",
+        STANDARD_QUANTS,
+    ),
+    "kandinsky-imagesr-2.0-flash": (
+        "image-upscale",
+        "kandinsky-imagesr",
+        "kandinsky-imagesr-2.0-flash",
+        ["mflux-upscale-kandinsky-imagesr"],
+        [],
+        "active",
+        STANDARD_QUANTS,
+    ),
 }
 
 # Registry keys with no ModelConfig entry (standalone tools wired only via pyproject.toml scripts).

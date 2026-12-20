@@ -27,6 +27,7 @@ from mflux.models.ideogram4.variants.txt2img.ideogram4 import Ideogram4
 from mflux.models.ideogram4.weights.ideogram4_weight_definition import Ideogram4WeightDefinition
 from mflux.models.ideogram4_6.variants.txt2img.ideogram4_6 import Ideogram46
 from mflux.models.iris.variants.txt2img.iris import Iris
+from mflux.models.kandinsky_imagesr.variants.upscale.kandinsky_imagesr import KandinskyImageSR
 from mflux.models.krea2.variants.txt2img.krea2 import Krea2
 from mflux.models.ming_image import MingImage
 from mflux.models.moss_image import MOSSImage
@@ -82,6 +83,8 @@ MODEL_CLASSES: dict[str, type] = {
     "ideogram-4.6-dev": Ideogram46,
     "iris-3b-base": Iris,
     "iris-3b": Iris,
+    "kandinsky-imagesr-2.0": KandinskyImageSR,
+    "kandinsky-imagesr-2.0-flash": KandinskyImageSR,
     "krea-2": Krea2,
     "krea-2-raw": Krea2,
     "krea-dev": Flux1,

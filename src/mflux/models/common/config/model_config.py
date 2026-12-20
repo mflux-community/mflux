@@ -332,6 +332,16 @@ class ModelConfig:
 
     @staticmethod
     @lru_cache
+    def kandinsky_imagesr_2_0() -> "ModelConfig":
+        return AVAILABLE_MODELS["kandinsky-imagesr-2.0"]
+
+    @staticmethod
+    @lru_cache
+    def kandinsky_imagesr_2_0_flash() -> "ModelConfig":
+        return AVAILABLE_MODELS["kandinsky-imagesr-2.0-flash"]
+
+    @staticmethod
+    @lru_cache
     def ideogram4_fp8() -> "ModelConfig":
         return AVAILABLE_MODELS["ideogram-4-fp8"]
 
@@ -1268,5 +1278,30 @@ AVAILABLE_MODELS = {
         mflux_repo_stem="anima-base",
         # AnimaInitializer rejects -q 3 before the lookup; kept so the org listing test checks the level
         mflux_repo_missing=("q3",),
+    ),
+    "kandinsky-imagesr-2.0": ModelConfig(
+        priority=42,
+        aliases=["kandinsky-imagesr-2.0", "kandinsky-imagesr", "imagesr-2.0", "imagesr"],
+        model_name="kandinskylab/Kandinsky-ImageSR-2.0",
+        base_model=None,
+        controlnet_model=None,
+        custom_transformer_model=None,
+        num_train_steps=None,
+        max_sequence_length=None,
+        supports_guidance=False,
+        requires_sigma_shift=False,
+    ),
+    "kandinsky-imagesr-2.0-flash": ModelConfig(
+        priority=43,
+        aliases=["kandinsky-imagesr-2.0-flash", "kandinsky-imagesr-flash", "imagesr-2.0-flash", "imagesr-flash"],
+        model_name="kandinskylab/Kandinsky-ImageSR-2.0-Flash",
+        base_model=None,
+        controlnet_model=None,
+        custom_transformer_model=None,
+        num_train_steps=None,
+        max_sequence_length=None,
+        supports_guidance=False,
+        requires_sigma_shift=False,
+        transformer_overrides={"num_visual_blocks": 47, "flash": True},
     ),
 }

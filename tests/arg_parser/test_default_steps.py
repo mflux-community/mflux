@@ -77,7 +77,13 @@ CLI_DEFAULTS = [
 
 # Registry entries with no --steps default of their own. The SeedVR2 upscalers never run
 # a step loop, and Krea 2 Raw is the training base — no inference CLI targets it.
-NO_DECLARED_STEPS = {"seedvr2-3b", "seedvr2-7b", "krea-2-raw"}
+NO_DECLARED_STEPS = {
+    "seedvr2-3b",
+    "seedvr2-7b",
+    "kandinsky-imagesr-2.0",
+    "kandinsky-imagesr-2.0-flash",
+    "krea-2-raw",
+}
 
 
 def _parse(monkeypatch, module, extra_argv=()):

@@ -290,3 +290,22 @@ def test_sensenova_saves_with_its_own_class_and_config(name):
 
     assert built["class"] is save.MODEL_CLASSES["sensenova-u1.5"]
     assert built["kwargs"]["model_config"] is AVAILABLE_MODELS["sensenova-u1.5"]
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    ("name", "key"),
+    [
+        ("kandinsky-imagesr-2.0", "kandinsky-imagesr-2.0"),
+        ("kandinsky-imagesr", "kandinsky-imagesr-2.0"),
+        ("imagesr", "kandinsky-imagesr-2.0"),
+        ("kandinsky-imagesr-2.0-flash", "kandinsky-imagesr-2.0-flash"),
+        ("imagesr-flash", "kandinsky-imagesr-2.0-flash"),
+    ],
+)
+def test_kandinsky_imagesr_saves_with_its_own_class_and_config(name, key):
+    built = run_save(name)
+
+    assert built["class"] is save.MODEL_CLASSES[key]
+    assert built["kwargs"]["model_config"] is AVAILABLE_MODELS[key]
+    assert "lora_paths" not in built["kwargs"]
