@@ -38,5 +38,7 @@ class QwenPromptEncoder:
 
         # 4. Cache the result (all 4 values)
         result = (prompt_embeds, prompt_mask, neg_prompt_embeds, neg_prompt_mask)
+        # A lazy embedding keeps the text encoder weights in memory after MemorySaver releases the encoder
+        mx.eval(result)
         prompt_cache[cache_key] = result
         return result

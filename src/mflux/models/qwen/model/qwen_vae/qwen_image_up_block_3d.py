@@ -19,8 +19,11 @@ class QwenImageUpBlock3D(nn.Module):
             self.upsamplers = [QwenImageResample3D(out_channels, mode=upsample_mode)]
 
     def __call__(self, x: mx.array) -> mx.array:
+        # Without the evaluations, the decode keeps the output of each layer until the end
         for resnet in self.resnets:
             x = resnet(x)
+            mx.eval(x)
         if self.upsamplers is not None:
             x = self.upsamplers[0](x)
+            mx.eval(x)
         return x

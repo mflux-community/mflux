@@ -9,6 +9,7 @@ from mlx.core.fast import scaled_dot_product_attention
 from mflux.callbacks.instances.memory_saver import MemorySaver
 from mflux.models.common.config.config import Config
 from mflux.models.common.config.model_config import ModelConfig
+from mflux.models.common.prompt_cache import PromptCache
 from mflux.models.common.tokenizer.tokenizer_output import TokenizerOutput
 from mflux.models.z_image.model.z_image_text_encoder.attention import Attention
 from mflux.models.z_image.model.z_image_text_encoder.prompt_encoder import PromptEncoder
@@ -45,7 +46,7 @@ def test_z_image_tokenizer_max_length_matches_diffusers_default() -> None:
 @pytest.mark.fast
 def test_z_image_prompt_encoder_warns_when_prompt_fills_the_limit(caplog) -> None:
     with caplog.at_level(logging.WARNING):
-        embeds = PromptEncoder.encode_prompt("long", _FakeTokenizer(num_valid=8, max_length=8), _fake_text_encoder)
+        embeds = PromptEncoder.encode_uncached("long", _FakeTokenizer(num_valid=8, max_length=8), _fake_text_encoder)
     assert embeds.shape == (8, 4)
     assert "8-token limit" in caplog.text
 
@@ -53,7 +54,7 @@ def test_z_image_prompt_encoder_warns_when_prompt_fills_the_limit(caplog) -> Non
 @pytest.mark.fast
 def test_z_image_prompt_encoder_is_quiet_for_short_prompts(caplog) -> None:
     with caplog.at_level(logging.WARNING):
-        embeds = PromptEncoder.encode_prompt("short", _FakeTokenizer(num_valid=3, max_length=8), _fake_text_encoder)
+        embeds = PromptEncoder.encode_uncached("short", _FakeTokenizer(num_valid=3, max_length=8), _fake_text_encoder)
     assert embeds.shape == (3, 4)
     assert caplog.text == ""
 
@@ -79,7 +80,7 @@ def test_z_image_prompt_encoder_trims_right_padding_and_matches_padded_output() 
     tokenizer = _FakeTokenizer(num_valid=5, max_length=16)
     raw = tokenizer.tokenize("fox")
     padded_ref = encoder(raw.input_ids, raw.attention_mask)[0, :5, :]
-    trimmed = PromptEncoder.encode_prompt("fox", tokenizer, spy_encoder)
+    trimmed = PromptEncoder.encode_uncached("fox", tokenizer, spy_encoder)
 
     assert seen_shapes == [((1, 5), None)]
     assert mx.allclose(trimmed.astype(mx.float32), padded_ref.astype(mx.float32), atol=1e-5)
@@ -115,7 +116,7 @@ def test_z_image_prompt_cache_reuses_embeddings_after_text_encoder_eviction() ->
         calls += 1
         return mx.ones((1, input_ids.shape[1], 4))
 
-    cache: dict[str, mx.array] = {}
+    cache: PromptCache[str, mx.array] = PromptCache()
     tokenizer = _FakeTokenizer(num_valid=3, max_length=8)
     first = PromptEncoder.encode_prompt("a red fox", tokenizer, counting_encoder, prompt_cache=cache)
     second = PromptEncoder.encode_prompt("a red fox", tokenizer, None, prompt_cache=cache)
@@ -204,14 +205,13 @@ def test_z_image_prompt_encoder_with_small_text_encoder_matches_padded_output() 
     tok = _IndexedTokenizer()
     raw = tok.tokenize("fox")
     padded_ref = small_encoder(raw.input_ids, raw.attention_mask)[0, :4, :]
-    trimmed = PromptEncoder.encode_prompt("fox", tok, small_encoder)
+    trimmed = PromptEncoder.encode_uncached("fox", tok, small_encoder)
     assert mx.allclose(trimmed.astype(mx.float32), padded_ref.astype(mx.float32), atol=1e-5)
 
 
 @pytest.mark.fast
-def test_z_image_prompt_cache_enforces_lru_bound(monkeypatch) -> None:
-    monkeypatch.setattr(PromptEncoder, "MAX_CACHE_SIZE", 3)
-    cache: dict[str, mx.array] = {}
+def test_z_image_prompt_cache_enforces_lru_bound() -> None:
+    cache: PromptCache[str, mx.array] = PromptCache(max_size=3)
     tok = _FakeTokenizer(num_valid=2, max_length=4)
 
     for key in ("a", "b", "c"):
@@ -229,7 +229,7 @@ def test_z_image_encode_prompts_with_memory_saver_eviction_and_negative_prompt()
         text_encoder=_fake_text_encoder,
         transformer=object(),
         tiling_config=None,
-        prompt_cache={},
+        prompt_cache=PromptCache(),
     )
     pos1, neg1 = ZImage._encode_prompts(model, prompt="cat", negative_prompt="blur", guidance=4.0)
     cfg = Config(width=256, height=256, guidance=4.0, scheduler="linear", model_config=ModelConfig.z_image(), num_inference_steps=1)  # fmt: skip
