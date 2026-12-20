@@ -63,8 +63,8 @@ class KandinskyImageSRCommand:
             if detected is not None:
                 model_config = detected
 
-        if not 0.0 <= args.overlap < 1.0:
-            raise ValueError(f"overlap must lie in [0, 1), got {args.overlap}")
+        if not 0.0 < args.overlap < 1.0:
+            raise ValueError(f"overlap must lie in (0, 1), got {args.overlap}")
 
         KandinskyImageSRUtil.resolve_timestep(
             upscale_factor=args.upscale_factor,
@@ -173,7 +173,7 @@ def main() -> None:
         for image_path in image_paths:
             result = KandinskyImageSRCommand.generate(model, run_args, image_path=image_path)
             result.save(
-                run_args.output.format(image_name=image_path.stem),
+                run_args.output.format(seed=0, image_name=image_path.stem),
                 export_json_metadata=run_args.metadata,
             )
     except StopImageGenerationException as exc:

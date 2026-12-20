@@ -54,8 +54,8 @@ class KandinskyImageSR(nn.Module):
     ) -> GeneratedImage:
         start_time = time.perf_counter()
         upscale_factor = int(upscale_factor)
-        if not 0.0 <= overlap < 1.0:
-            raise ValueError(f"overlap must lie in [0, 1), got {overlap}")
+        if not 0.0 < overlap < 1.0:
+            raise ValueError(f"overlap must lie in (0, 1), got {overlap}")
 
         tile_size = self.transformer.baked_latent_size * 8
         timestep = KandinskyImageSRUtil.resolve_timestep(

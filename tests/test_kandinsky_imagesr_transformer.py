@@ -203,6 +203,9 @@ class TestKandinskyImageSRTransformerAndUtils:
             assert result.generation_parameters["creativity"] == 4
             assert result.generation_parameters["one_step_t"] == 0.15
 
+            with pytest.raises(ValueError, match="overlap must lie in \\(0, 1\\)"):
+                model.generate_image(image_path=img, upscale_factor=2, overlap=0.0)
+
     @pytest.mark.parametrize("flash", [False, True])
     def test_transformer_numerical_parity_against_pytorch_reference(self, flash):
         # Independent PyTorch reference matching upstream KandinskyImageSRBakedTransformer3DModel / fast.predict.

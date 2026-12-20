@@ -77,11 +77,43 @@ class TestKandinskyImageSRCommand:
         with pytest.raises(ValueError, match="not present in this baked model"):
             KandinskyImageSRCommand.validate(args)
 
-    @pytest.mark.parametrize("bad_overlap", ["-0.1", "1.0", "1.5"])
+    @pytest.mark.parametrize("bad_overlap", ["-0.1", "0", "0.0", "1.0", "1.5"])
+    def test_invalid_overlap_rejected_by_parser(self, monkeypatch, bad_overlap):
+        with pytest.raises(SystemExit) as exc_info:
+            _parse(monkeypatch, "--overlap", bad_overlap)
+        assert exc_info.value.code == 2
+
+    @pytest.mark.parametrize("bad_overlap", [-0.1, 0.0, 1.0, 1.5])
     def test_invalid_overlap_rejected_in_validate(self, monkeypatch, bad_overlap):
-        args = _parse(monkeypatch, "--overlap", bad_overlap)
-        with pytest.raises(ValueError, match="overlap must lie in"):
+        args = _parse(monkeypatch)
+        args.overlap = bad_overlap
+        with pytest.raises(ValueError, match="overlap must lie in \\(0, 1\\)"):
             KandinskyImageSRCommand.validate(args)
+
+    def test_main_formats_output_with_seed_and_image_name(self, monkeypatch, tmp_path):
+        src = tmp_path / "photo.png"
+        src.write_bytes(b"")
+        out_template = str(tmp_path / "out_{seed}_{image_name}.png")
+
+        saved_paths: list[str] = []
+        fake_result = MagicMock()
+        fake_result.save.side_effect = lambda path, export_json_metadata=False: saved_paths.append(path)
+        fake_model = MagicMock()
+        fake_model.generate_image.return_value = fake_result
+
+        monkeypatch.setattr(KandinskyImageSRCommand, "load", staticmethod(lambda args: fake_model))
+        monkeypatch.setattr(
+            kandinsky_imagesr_upscale.CallbackManager, "register_callbacks", staticmethod(lambda **_: None)
+        )
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["mflux-upscale-kandinsky-imagesr", "--image-path", str(src), "--output", out_template],
+        )
+
+        kandinsky_imagesr_upscale.main()
+
+        assert saved_paths == [str(tmp_path / "out_0_photo.png")]
 
     def test_generate_forwards_arguments(self, monkeypatch):
         args = _parse(monkeypatch, "--upscale-factor", "2", "--creativity", "6", "--overlap", "0.2")
