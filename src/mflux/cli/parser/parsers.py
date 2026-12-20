@@ -539,7 +539,10 @@ class CommandLineParser(argparse.ArgumentParser):
                     namespace.base_model = restored_base_model
 
             if namespace.prompt is None:
-                namespace.prompt = prior_gen_metadata.get("prompt", None)
+                # A sidecar of a --magic-prompt run holds the caption as its prompt and what was typed as
+                # original_prompt. Rewriting again starts from what was typed, not from the caption.
+                typed = prior_gen_metadata.get("original_prompt") if getattr(namespace, "magic_prompt", False) else None
+                namespace.prompt = typed or prior_gen_metadata.get("prompt", None)
 
             # Every run records the size it generated at and the negative prompt it used, but
             # neither was ever read back: a sidecar-only rerun regenerated at the 1024x1024

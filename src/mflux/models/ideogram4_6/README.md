@@ -136,6 +136,9 @@ mflux-generate-ideogram4.6 \
 - Text-to-image takes two calls to the LLM: the prompt becomes a brief, and the brief becomes the caption. An edit takes one call, which sees the reference images and writes an edit instruction.
 - The rewrite runs once per run, before the image model loads, and every seed uses its caption. It is sampled (temperature 0.7, top-k 20, top-p 0.8, as the adapter's `generation_config.json` says), with the first seed.
 - The caption is printed and becomes the `prompt` of the metadata; what you typed is kept as `original_prompt`. To reuse or edit a caption, pass it as `--prompt` without `--magic-prompt`.
+- `-C` with a sidecar of such a run replays the caption as it is. With `--magic-prompt` as well, the rewrite starts again from `original_prompt`, not from the caption.
+- A caption without the parts the format requires (`compositional_deconstruction` with `background` and `elements`, or the five keys of an edit's `instruction_caption`) still generates, with a warning that names them. Ideogram's own pipeline refuses such a caption. In Python they are in `expansion.missing`.
+- The LLM may write up to 4096 tokens and the image model reads at most 2048. A longer caption is an error of the rewrite, before the image model loads.
 - The LLM is the repository's Qwen3-VL-8B with its vision tower, the output head and the adapter. The image model does not use any of the three, so the rewrite loads its own copy and releases it before the image model loads. `-q` quantizes that copy too (the adapter and the output head stay in float).
 - It reads `text_encoder/` and `magic_prompt_lora/` of [ideogram-ai/Ideogram-4.6-dev](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev) (about 18 GB), also when the image model comes from an `mflux-save` checkpoint or a pre-quantized repository: those keep only the part of the text encoder that image generation reads.
 

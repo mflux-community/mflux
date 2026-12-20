@@ -18,6 +18,7 @@ from mflux.models.common.resolution.path_resolution import PathResolution
 from mflux.models.common_models.qwen3_vl.qwen3_vl_multimodal import Qwen3VLMultimodal
 from mflux.models.common_models.qwen3_vl.qwen3_vl_processor import Qwen3VLProcessor
 from mflux.models.ideogram4_6.magic_prompt.magic_prompt_text import Ideogram46Expansion, Ideogram46MagicPromptText
+from mflux.models.ideogram4_6.model.ideogram4_6_text_encoder.prompt_encoder import Ideogram46PromptEncoder
 from mflux.models.qwen21.model.qwen21_text_encoder.text_encoder import QwenImage21TextEncoder
 
 
@@ -112,13 +113,22 @@ class Ideogram46MagicPrompt:
         seed: int | None = None,
     ) -> Ideogram46Expansion:
         rng = np.random.default_rng(seed)
-        return Ideogram46MagicPromptText.expand(
+        expansion = Ideogram46MagicPromptText.expand(
             generate=lambda system, text, images: self._generate(system, text, images, rng),
             system_prompts=self.system_prompts,
             prompt=prompt,
             aspect_ratio=aspect_ratio,
             reference_images=reference_images,
         )
+        # The LLM may write more than the image model reads. Counted here, with the same tokenizer and wrapping
+        # as the prompt encoder, so a caption that is too long fails before the image model loads.
+        try:
+            Ideogram46PromptEncoder.tokenize(
+                self.processor, expansion.caption, add_generation_prompt=not reference_images
+            )
+        except ValueError as error:
+            raise RuntimeError(f"The magic prompt wrote a caption the image model cannot read: {error}") from error
+        return expansion
 
     def _generate(self, system_prompt: str, user_text: str, images: list[Image.Image], rng: np.random.Generator) -> str:
         content = [{"type": "image"} for _ in images] + [{"type": "text", "text": user_text}]

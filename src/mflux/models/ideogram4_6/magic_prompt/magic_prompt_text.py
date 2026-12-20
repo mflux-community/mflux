@@ -11,8 +11,10 @@ from PIL import Image
 @dataclass(frozen=True)
 class Ideogram46Expansion:
     # The caption the image model reads, and for text-to-image the brief it was written from.
+    # missing names the parts the caption format requires and the LLM left out; empty for a complete caption.
     caption: str
     brief: str | None
+    missing: tuple[str, ...] = ()
 
 
 class Ideogram46MagicPromptText:
@@ -55,14 +57,16 @@ class Ideogram46MagicPromptText:
             sizes = [image.size for image in reference_images]
             images = [text.shrink_reference(image) for image in reference_images]
             answer = generate(system_prompts[text.IMAGE_TO_IMAGE], text.image_to_image_user_text(prompt, sizes), images)
-            return Ideogram46Expansion(caption=text.parse_instruction_caption(answer), brief=None)
+            caption = text.parse_instruction_caption(answer)
+            return Ideogram46Expansion(caption=caption, brief=None, missing=text.missing_parts(caption))
         brief = text.parse_brief(
             generate(system_prompts[text.TEXT_TO_IMAGE_BRIEF], text.text_to_image_user_turn(aspect_ratio, prompt), [])
         )
         answer = generate(
             system_prompts[text.TEXT_TO_IMAGE_CAPTION], text.text_to_image_user_turn(aspect_ratio, brief), []
         )
-        return Ideogram46Expansion(caption=text.parse_text_to_image_caption(answer), brief=brief)
+        caption = text.parse_text_to_image_caption(answer)
+        return Ideogram46Expansion(caption=caption, brief=brief, missing=text.missing_parts(caption))
 
     @staticmethod
     def load_system_prompts(path: str) -> dict[str, str]:
@@ -174,6 +178,25 @@ class Ideogram46MagicPromptText:
                 ]
             ordered[key] = value
         return Ideogram46MagicPromptText._minified({"instruction_caption": ordered})
+
+    @staticmethod
+    def missing_parts(caption: str) -> tuple[str, ...]:
+        # The parts Ideogram's CaptionVerifier says "must exist". Its pipeline refuses a caption without them;
+        # here the caller decides, and the command warns.
+        data = json.loads(caption)
+        if "instruction_caption" in data:
+            instruction = data["instruction_caption"]
+            return tuple(
+                f"instruction_caption.{key}"
+                for key in Ideogram46MagicPromptText.INSTRUCTION_KEY_ORDER
+                if key not in instruction
+            )
+        composition = data.get("compositional_deconstruction")
+        if not isinstance(composition, dict):
+            return ("compositional_deconstruction",)
+        return tuple(
+            f"compositional_deconstruction.{key}" for key in ("background", "elements") if key not in composition
+        )
 
     @staticmethod
     def _json_object(answer: str) -> dict | None:
