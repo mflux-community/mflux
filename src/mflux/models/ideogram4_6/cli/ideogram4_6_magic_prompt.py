@@ -4,7 +4,10 @@ from pathlib import Path
 
 import mlx.core as mx
 
+from mflux.callbacks.callback_manager import CallbackManager
 from mflux.cli.parser.parsers import CommandLineParser
+from mflux.models.common.resolution.actions import PathAction
+from mflux.models.common.resolution.path_resolution import PathResolution
 from mflux.models.ideogram4_6.magic_prompt import Ideogram46MagicPrompt, Ideogram46MagicPromptText
 from mflux.utils.image_util import ImageUtil
 
@@ -35,6 +38,16 @@ class Ideogram46MagicPromptOption:
         # The caption for this run, or None without --magic-prompt.
         if not getattr(args, "magic_prompt", False):
             return None
+        # The rewrite reads the original repository whatever --model names, so a path the image model cannot
+        # load would only fail after it. PathResolution's own rule decides, with its own message.
+        model_path = args.model_path
+        if model_path is not None and not Path(model_path).expanduser().exists():
+            if not PathResolution._is_hf_format(model_path):
+                PathResolution._execute(PathAction.ERROR, model_path, [], None)
+        # --mlx-cache-limit-gb is otherwise applied when the image model's callbacks are registered.
+        cache_limit = CallbackManager._resolve_cache_limit_bytes(getattr(args, "mlx_cache_limit_gb", None))
+        if cache_limit is not None:
+            mx.set_cache_limit(cache_limit)
         references = [ImageUtil.load_image(path).convert("RGB") for path in image_paths or []]
         aspect_ratio = "1:1" if references else Ideogram46MagicPromptText.aspect_ratio(width, height)
         magic_prompt = Ideogram46MagicPrompt(model_path=args.model_path, quantize=args.quantize)
@@ -45,4 +58,9 @@ class Ideogram46MagicPromptOption:
         gc.collect()
         mx.clear_cache()
         print(f"Magic prompt: {expansion.caption}")
+        if expansion.missing:
+            print(
+                f"⚠️  The magic prompt's caption has no {', '.join(expansion.missing)}. "
+                "The image model was trained on captions that have them, so the image may not follow the prompt."
+            )
         return expansion.caption

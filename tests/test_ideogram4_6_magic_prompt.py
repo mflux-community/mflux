@@ -12,7 +12,7 @@ from PIL import Image
 from mflux.models.common.lora.layer.linear_lora_layer import LoRALinear
 from mflux.models.ideogram4_6.cli import ideogram4_6_edit_generate, ideogram4_6_generate, ideogram4_6_magic_prompt
 from mflux.models.ideogram4_6.magic_prompt.magic_prompt import Ideogram46MagicPrompt
-from mflux.models.ideogram4_6.magic_prompt.magic_prompt_text import Ideogram46MagicPromptText
+from mflux.models.ideogram4_6.magic_prompt.magic_prompt_text import Ideogram46Expansion, Ideogram46MagicPromptText
 from mflux.models.qwen21.model.qwen21_text_encoder.text_encoder import QwenImage21TextEncoder
 
 pytestmark = pytest.mark.fast
@@ -401,14 +401,14 @@ class _Commands:
         return module.build_parser().parse_args()
 
     @staticmethod
-    def fake_magic_prompt(monkeypatch, calls):
+    def fake_magic_prompt(monkeypatch, calls, missing=()):
         class _Magic:
             def __init__(self, **kwargs):
                 calls.append(("load", kwargs))
 
             def expand(self, prompt, **kwargs):
                 calls.append(("expand", prompt, kwargs))
-                return type("Expansion", (), {"caption": '{"caption":1}', "brief": None})()
+                return type("Expansion", (), {"caption": '{"caption":1}', "brief": None, "missing": missing})()
 
         monkeypatch.setattr(ideogram4_6_magic_prompt, "Ideogram46MagicPrompt", _Magic)
 
@@ -582,3 +582,112 @@ def test_an_empty_prompt_from_stdin_ends_the_command_with_its_message(monkeypatc
 
     assert "No prompt provided via stdin" in capsys.readouterr().out
     assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("caption", "missing"),
+    [
+        ("{}", ("compositional_deconstruction",)),
+        ('{"compositional_deconstruction":{"background":"snow"}}', ("compositional_deconstruction.elements",)),
+        ('{"compositional_deconstruction":{"background":"snow","elements":[]}}', ()),
+        (
+            '{"instruction_caption":{"high_level_instruction":"make it red"}}',
+            (
+                "instruction_caption.content_change_instructions",
+                "instruction_caption.content_that_stay_the_same",
+                "instruction_caption.style_change_instructions",
+                "instruction_caption.style_that_stay_the_same",
+            ),
+        ),
+    ],
+)
+def test_the_parts_a_caption_must_have_are_named_when_the_llm_leaves_them_out(caption, missing):
+    assert Ideogram46MagicPromptText.missing_parts(caption) == missing
+
+
+def test_an_expansion_carries_the_missing_parts_of_its_caption():
+    answers = iter(['{"prompt":"a brief"}', "{}"])
+    prompts = {key: key for key in Ideogram46MagicPromptText.SYSTEM_PROMPT_KEYS}
+    expansion = Ideogram46MagicPromptText.expand(lambda *_: next(answers), prompts, "a fox")
+    assert expansion.caption == "{}" and expansion.missing == ("compositional_deconstruction",)
+
+
+@pytest.mark.parametrize(("missing", "warned"), [(("compositional_deconstruction",), True), ((), False)])
+def test_the_command_warns_about_an_incomplete_caption(monkeypatch, capsys, missing, warned):
+    _Commands.fake_magic_prompt(monkeypatch, [], missing=missing)
+    args = _Commands.parse(monkeypatch, ideogram4_6_generate, ["--magic-prompt"])
+
+    assert ideogram4_6_generate.Ideogram46Command.magic_prompt(args, "a fox") == '{"caption":1}'
+    assert ("has no compositional_deconstruction" in capsys.readouterr().out) is warned
+
+
+@pytest.mark.parametrize("module", [ideogram4_6_generate, ideogram4_6_edit_generate])
+@pytest.mark.parametrize(("flag", "prompt"), [(["--magic-prompt"], "a fox"), ([], '{"caption":1}')])
+def test_a_sidecar_of_a_rewritten_run_gives_the_rewrite_what_was_typed(monkeypatch, tmp_path, module, flag, prompt):
+    # The sidecar's prompt is the caption. With the option it is rewritten from the typed text again,
+    # without it the caption is replayed as it is.
+    reference = tmp_path / "reference.png"
+    Image.new("RGB", (512, 512), "red").save(reference)
+    sidecar = tmp_path / "run.json"
+    sidecar.write_text(json.dumps({"prompt": '{"caption":1}', "original_prompt": "a fox", "seed": 3}))
+    images = ["--image-paths", str(reference)] if module is ideogram4_6_edit_generate else []
+    monkeypatch.setattr(sys, "argv", ["mflux", "-C", str(sidecar), *flag, *images])
+
+    assert module.build_parser().parse_args().prompt == prompt
+
+
+def test_a_sidecar_without_a_typed_prompt_gives_the_rewrite_its_prompt(monkeypatch, tmp_path):
+    sidecar = tmp_path / "run.json"
+    sidecar.write_text(json.dumps({"prompt": "a fox", "seed": 3}))
+    monkeypatch.setattr(sys, "argv", ["mflux", "-C", str(sidecar), "--magic-prompt"])
+
+    assert ideogram4_6_generate.build_parser().parse_args().prompt == "a fox"
+
+
+@pytest.mark.parametrize("module", [ideogram4_6_generate, ideogram4_6_edit_generate])
+def test_a_model_path_that_cannot_load_stops_the_command_before_the_rewrite(monkeypatch, tmp_path, module):
+    calls = []
+    _Commands.fake_magic_prompt(monkeypatch, calls)
+    reference = tmp_path / "reference.png"
+    Image.new("RGB", (512, 512), "red").save(reference)
+    images = ["--image-paths", str(reference)] if module is ideogram4_6_edit_generate else []
+    missing = str(tmp_path / "nope" / "model")
+    argv = ["mflux", "--prompt", "a fox", "--magic-prompt", "--model", missing, "--base-model", "ideogram-4.6-dev"]
+    monkeypatch.setattr(sys, "argv", [*argv, *images])
+
+    with pytest.raises(FileNotFoundError, match="Model not found"):
+        module.main()
+
+    assert calls == []
+
+
+def test_the_cache_limit_is_set_before_the_rewrite_model_loads(monkeypatch):
+    calls = []
+    _Commands.fake_magic_prompt(monkeypatch, calls)
+    monkeypatch.setattr(ideogram4_6_magic_prompt.mx, "set_cache_limit", lambda limit: calls.append(("limit", limit)))
+    args = _Commands.parse(monkeypatch, ideogram4_6_generate, ["--magic-prompt", "--mlx-cache-limit-gb", "2"])
+
+    ideogram4_6_generate.Ideogram46Command.magic_prompt(args, "a fox")
+
+    assert [call[0] for call in calls] == ["limit", "load", "expand"] and calls[0][1] == 2 * 1000**3
+
+
+@pytest.mark.parametrize(("tokens", "fits"), [(2048, True), (2049, False)])
+def test_a_caption_longer_than_the_image_model_reads_is_an_error_of_the_rewrite(monkeypatch, tokens, fits):
+    class _Processor:
+        @staticmethod
+        def tokenizer(text, add_special_tokens):
+            assert text == "<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n" and not add_special_tokens
+            return {"input_ids": [0] * tokens}
+
+    magic_prompt = object.__new__(Ideogram46MagicPrompt)
+    magic_prompt.processor, magic_prompt.system_prompts = _Processor(), {}
+    monkeypatch.setattr(
+        Ideogram46MagicPromptText, "expand", lambda **_: Ideogram46Expansion(caption="{}", brief="a brief")
+    )
+
+    if fits:
+        assert magic_prompt.expand("a fox").caption == "{}"
+    else:
+        with pytest.raises(RuntimeError, match="2049 tokens"):
+            magic_prompt.expand("a fox")
