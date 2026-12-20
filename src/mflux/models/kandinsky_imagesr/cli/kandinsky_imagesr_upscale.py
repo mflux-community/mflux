@@ -26,6 +26,7 @@ _OWN_TILING = "Kandinsky ImageSR does its own tiling; --overlap sets the tile ov
 IGNORED_OPTIONS = {
     "--vae-tiling": _OWN_TILING,
     "--vae-tile-size": _OWN_TILING,
+    "--stepwise-image-output-dir": "Kandinsky ImageSR runs one step over tiles, so there are no intermediate images.",
 }
 
 SUPPORTED_IMAGE_SUFFIXES = {
@@ -72,8 +73,7 @@ class KandinskyImageSRCommand:
             if detected is not None:
                 model_config = detected
 
-        if not 0.0 < args.overlap < 1.0:
-            raise ValueError(f"overlap must lie in (0, 1), got {args.overlap}")
+        KandinskyImageSRUtil.validate_overlap(args.overlap)
 
         KandinskyImageSRUtil.resolve_timestep(
             upscale_factor=args.upscale_factor,
@@ -170,6 +170,7 @@ def main() -> None:
 
     run_args = copy.copy(args)
     run_args.image_path = image_paths
+    run_args.stepwise_image_output_dir = None
     if len(image_paths) > 1 and "{image_name}" not in run_args.output:
         output_path = Path(run_args.output)
         run_args.output = str(output_path.with_stem(output_path.stem + "_{image_name}"))

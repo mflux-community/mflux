@@ -205,7 +205,7 @@ class TestKandinskyImageSRTransformerAndUtils:
             assert result.generation_parameters["creativity"] == 4
             assert result.generation_parameters["one_step_t"] == 0.15
 
-            with pytest.raises(ValueError, match="overlap must lie in \\(0, 1\\)"):
+            with pytest.raises(ValueError, match="overlap must lie in"):
                 model.generate_image(image_path=img, upscale_factor=2, overlap=0.0)
 
     @pytest.mark.parametrize("flash", [False, True])
@@ -436,3 +436,23 @@ class TestKandinskyImageSRTransformerAndUtils:
         got_np = np.asarray(got_mlx.astype(mx.float32))
 
         np.testing.assert_allclose(got_np, expected_pt, rtol=2e-2, atol=2e-2)
+
+    def test_to_srgb_leaves_an_srgb_tagged_image_unchanged(self):
+        from PIL import ImageCms
+
+        pixels = np.random.default_rng(0).integers(0, 256, (32, 32, 3), dtype=np.uint8)
+        image = Image.fromarray(pixels)
+        image.info["icc_profile"] = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+
+        result = KandinskyImageSRUtil.to_srgb(image)
+
+        np.testing.assert_array_equal(np.asarray(result), pixels)
+        assert "icc_profile" not in result.info
+
+    @pytest.mark.parametrize("overlap", [0.05, 0.25, 0.75])
+    def test_vae_grid_tiles_are_distinct_and_overlap_at_the_allowed_bounds(self, overlap):
+        for length in range(1040, 4112, 16):
+            positions, tile_len = KandinskyImageSRUtil.vae_grid(length, 1024, overlap)
+            assert len(set(positions)) == len(positions)
+            assert positions[-1] + tile_len >= length
+            assert all(b - a < tile_len for a, b in zip(positions, positions[1:]))

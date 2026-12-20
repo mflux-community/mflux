@@ -6,6 +6,7 @@ import numpy as np
 from mlx import nn
 from PIL import Image
 
+from mflux.callbacks.shutdown_state import ShutdownState
 from mflux.models.common.config.config import Config
 from mflux.models.common.config.model_config import ModelConfig
 from mflux.models.flux.model.flux_vae.vae import VAE
@@ -54,8 +55,7 @@ class KandinskyImageSR(nn.Module):
     ) -> GeneratedImage:
         start_time = time.perf_counter()
         upscale_factor = int(upscale_factor)
-        if not 0.0 < overlap < 1.0:
-            raise ValueError(f"overlap must lie in (0, 1), got {overlap}")
+        KandinskyImageSRUtil.validate_overlap(overlap)
 
         tile_size = self.transformer.baked_latent_size * 8
         timestep = KandinskyImageSRUtil.resolve_timestep(
@@ -181,6 +181,7 @@ class KandinskyImageSR(nn.Module):
 
         for row, top in enumerate(tops):
             for col, left in enumerate(lefts):
+                ShutdownState.raise_if_requested()
                 tile = padded[:, :, top : top + lq_tile, left : left + lq_tile]
                 if upscale_factor != 1:
                     tile = KandinskyImageSRUtil.bicubic_resize(tile, tile_size, tile_size)

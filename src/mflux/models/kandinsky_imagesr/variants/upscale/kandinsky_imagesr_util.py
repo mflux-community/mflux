@@ -13,6 +13,9 @@ CREATIVITY_TIMESTEPS: dict[int, tuple[float, ...]] = {
     2: (0.07, 0.086, 0.118, 0.134, 0.15, 0.18, 0.21, 0.27, 0.30),
     4: (0.17, 0.1885, 0.207, 0.2255, 0.244, 0.278, 0.312, 0.346, 0.38),
 }
+# Below 0.05 the 16px tile alignment can leave a zero-weight seam; above 0.75 the tile count explodes.
+MIN_OVERLAP = 0.05
+MAX_OVERLAP = 0.75
 DEFAULT_TIMESTEPS: dict[int, float] = {factor: values[4] for factor, values in CREATIVITY_TIMESTEPS.items()}
 
 
@@ -46,6 +49,11 @@ class KandinskyImageSRUtil:
                 f"one_step_t={timestep} is not present in this baked model; available values: {list(baked_timesteps)}"
             )
         return timestep
+
+    @staticmethod
+    def validate_overlap(overlap: float) -> None:
+        if not MIN_OVERLAP <= overlap <= MAX_OVERLAP:
+            raise ValueError(f"overlap must lie in [{MIN_OVERLAP}, {MAX_OVERLAP}], got {overlap}")
 
     @staticmethod
     def to_srgb(image: Image.Image) -> Image.Image:
@@ -224,14 +232,8 @@ class KandinskyImageSRUtil:
         )
 
     @staticmethod
-    def _is_srgb(profile: ImageCms.ImageCmsProfile) -> bool:
-        return ImageCms.getProfileDescription(profile).strip().lower().startswith("srgb")
-
-    @staticmethod
     def _apply_icc(image: Image.Image, profile_bytes: bytes) -> Image.Image:
         source = ImageCms.getOpenProfile(io.BytesIO(profile_bytes))
-        if KandinskyImageSRUtil._is_srgb(source):
-            return image.convert("RGB")
         if image.mode in KandinskyImageSRUtil._ICC_GRAY_MODES:
             image = image.convert("L")
         elif image.mode not in ("RGB", "CMYK"):

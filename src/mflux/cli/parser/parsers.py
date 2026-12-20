@@ -207,7 +207,7 @@ class CommandLineParser(argparse.ArgumentParser):
             "--overlap",
             type=open_unit_float,
             default=0.25,
-            help="Tile overlap fraction in (0, 1). Default: 0.25.",
+            help="Tile overlap fraction in [0.05, 0.75]. Default: 0.25.",
         )
 
     def add_model_arguments(self, path_type: t.Literal["load", "save"] = "load", require_model_arg: bool = True, default_model: str | None = None) -> None:

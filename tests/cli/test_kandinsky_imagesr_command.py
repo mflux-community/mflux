@@ -83,11 +83,11 @@ class TestKandinskyImageSRCommand:
             _parse(monkeypatch, "--overlap", bad_overlap)
         assert exc_info.value.code == 2
 
-    @pytest.mark.parametrize("bad_overlap", [-0.1, 0.0, 1.0, 1.5])
+    @pytest.mark.parametrize("bad_overlap", [-0.1, 0.0, 0.01, 0.9, 1.0, 1.5])
     def test_invalid_overlap_rejected_in_validate(self, monkeypatch, bad_overlap):
         args = _parse(monkeypatch)
         args.overlap = bad_overlap
-        with pytest.raises(ValueError, match="overlap must lie in \\(0, 1\\)"):
+        with pytest.raises(ValueError, match="overlap must lie in"):
             KandinskyImageSRCommand.validate(args)
 
     def test_main_formats_output_with_seed_and_image_name(self, monkeypatch, tmp_path):
