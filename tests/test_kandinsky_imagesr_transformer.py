@@ -182,7 +182,8 @@ class TestKandinskyImageSRTransformerAndUtils:
             def __call__(self, hidden_states: mx.array, timestep: float) -> mx.array:
                 return mx.zeros_like(hidden_states)
 
-        img = Image.fromarray(np.full((32, 48, 3), 128, dtype=np.uint8), mode="RGB")
+        # 50x30 doubles to 100x60, not a multiple of 16: the metadata must still report the true size.
+        img = Image.fromarray(np.full((30, 50, 3), 128, dtype=np.uint8), mode="RGB")
 
         for is_flash, model_config in [
             (False, ModelConfig.kandinsky_imagesr_2_0()),
@@ -198,7 +199,8 @@ class TestKandinskyImageSRTransformerAndUtils:
             model.transformer = ZeroTransformer(is_flash=is_flash, baked_latent_size=8)
 
             result = model.generate_image(image_path=img, upscale_factor=2, creativity=4)
-            assert result.image.size == (96, 64)
+            assert result.image.size == (100, 60)
+            assert (result.width, result.height) == (100, 60)
             assert result.generation_parameters["upscale_factor"] == 2
             assert result.generation_parameters["creativity"] == 4
             assert result.generation_parameters["one_step_t"] == 0.15

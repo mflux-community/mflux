@@ -70,9 +70,10 @@ class KandinskyImageSR(nn.Module):
         out_h = original_h * upscale_factor
         out_w = original_w * upscale_factor
 
+        # Config only accepts multiples of 16 (it warns and rounds); the true output size is set on the result below.
         config = Config(
-            width=out_w,
-            height=out_h,
+            width=out_w // 16 * 16,
+            height=out_h // 16 * 16,
             guidance=1.0,
             num_inference_steps=1,
             image_path=image_path if isinstance(image_path, (str, Path)) else None,
@@ -110,7 +111,7 @@ class KandinskyImageSR(nn.Module):
         if creativity is not None:
             generation_parameters["creativity"] = creativity
 
-        return ImageUtil.to_image(
+        result = ImageUtil.to_image(
             seed=seed,
             prompt="",
             config=config,
@@ -121,6 +122,8 @@ class KandinskyImageSR(nn.Module):
             init_metadata=init_metadata,
             generation_parameters=generation_parameters,
         )
+        result.width, result.height = out_w, out_h
+        return result
 
     def save_model(self, base_path: str) -> None:
         from mflux.models.common.weights.saving.model_saver import ModelSaver
