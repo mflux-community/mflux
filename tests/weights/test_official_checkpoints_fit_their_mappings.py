@@ -138,7 +138,10 @@ class _Component:
         ("sensenova_u15_transformer", SenseNovaWeightDefinition.source_transformer()),
         ("sensenova_u15_text_encoder", SenseNovaWeightDefinition.source_text_encoder()),
         ("kandinsky_imagesr_2_0_transformer", _Component.of(KandinskyImageSRWeightDefinition, "transformer")),
-        ("kandinsky_imagesr_2_0_flash_transformer", _Component.of(KandinskyImageSRFlashWeightDefinition, "transformer")),
+        (
+            "kandinsky_imagesr_2_0_flash_transformer",
+            _Component.of(KandinskyImageSRFlashWeightDefinition, "transformer"),
+        ),
     ],
 )
 def test_an_official_checkpoint_carries_every_required_weight(fixture, component):
