@@ -108,6 +108,17 @@ def test_a_run_that_does_not_cycle_reads_nothing_after_the_last_block(tmp_path):
     assert streamer.pending == {}
 
 
+@pytest.mark.parametrize("cycle, read_ahead", [(False, []), (True, [0])])
+def test_blocks_after_the_active_ones_are_never_read_ahead(tmp_path, cycle, read_ahead):
+    blocks = StreamTestSupport.blocks()
+    StreamTestSupport.save(blocks, tmp_path)
+    streamer = Streamer(cycle=cycle, active_blocks=BLOCKS - 1)
+    streamer.wrap(blocks, tmp_path, "layers.")
+    # The last active block: without the bound, the unused block after it would be read ahead.
+    blocks[BLOCKS - 2](mx.random.normal((2, DIM)))
+    assert list(streamer.pending) == [blocks[index] for index in read_ahead]
+
+
 def test_a_skipped_block_does_not_install_the_weights_of_another_block(tmp_path):
     streamer, blocks, expected = StreamTestSupport.streamed(tmp_path, cycle=True)
     x = mx.random.normal((2, DIM))

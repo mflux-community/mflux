@@ -110,7 +110,7 @@ class ZImageInitializer:
         )
         if not model.small_text_encoder:
             layers = model.text_encoder.layers
-            Streamer(cycle=False, stop=max(len(layers) - 1, 0)).wrap(layers, root / "text_encoder", "layers.")
+            Streamer(cycle=False, active_blocks=max(len(layers) - 1, 0)).wrap(layers, root / "text_encoder", "layers.")
         # The order the transformer runs the groups in.
         transformer_streamer = Streamer(cycle=True)
         for group in ("noise_refiner", "context_refiner", "layers"):
