@@ -3,123 +3,37 @@ from mflux.models.flux.weights.flux_weight_mapping import FluxWeightMapping
 
 
 class KandinskyImageSRWeightMapping(WeightMapping):
+    # Module names follow the upstream checkpoint, so every target is an identity.
+    _SHARED = [
+        "time_embed_table",
+        "visual_embeddings.in_layer.weight", "visual_embeddings.in_layer.bias",
+        "out_layer.modulation.out_layer.weight", "out_layer.modulation.out_layer.bias",
+        "out_layer.out_layer.weight", "out_layer.out_layer.bias",
+    ]  # fmt: skip
+    _SHARED_BLOCK = [
+        "visual_modulation_table", "xattn_bias_table",
+        "self_attention.query_norm.weight", "self_attention.key_norm.weight",
+        "self_attention.out_layer.weight", "self_attention.out_layer.bias",
+        "feed_forward.in_layer.weight", "feed_forward.out_layer.weight",
+    ]  # fmt: skip
+
     @staticmethod
     def get_vae_mapping() -> list[WeightTarget]:
         return FluxWeightMapping.get_vae_mapping()
 
     @staticmethod
     def get_transformer_mapping() -> list[WeightTarget]:
-        return [
-            *KandinskyImageSRWeightMapping._get_shared_transformer_mapping(),
-            WeightTarget(
-                to_pattern="visual_transformer_blocks.{block}.self_attention.to_query.weight",
-                from_pattern=["visual_transformer_blocks.{block}.self_attention.to_query.weight"],
-            ),
-            WeightTarget(
-                to_pattern="visual_transformer_blocks.{block}.self_attention.to_query.bias",
-                from_pattern=["visual_transformer_blocks.{block}.self_attention.to_query.bias"],
-            ),
-            WeightTarget(
-                to_pattern="visual_transformer_blocks.{block}.self_attention.to_key.weight",
-                from_pattern=["visual_transformer_blocks.{block}.self_attention.to_key.weight"],
-            ),
-            WeightTarget(
-                to_pattern="visual_transformer_blocks.{block}.self_attention.to_key.bias",
-                from_pattern=["visual_transformer_blocks.{block}.self_attention.to_key.bias"],
-            ),
-            WeightTarget(
-                to_pattern="visual_transformer_blocks.{block}.self_attention.to_value.weight",
-                from_pattern=["visual_transformer_blocks.{block}.self_attention.to_value.weight"],
-            ),
-            WeightTarget(
-                to_pattern="visual_transformer_blocks.{block}.self_attention.to_value.bias",
-                from_pattern=["visual_transformer_blocks.{block}.self_attention.to_value.bias"],
-            ),
-        ]
+        qkv = [f"self_attention.{name}.{part}" for name in ("to_query", "to_key", "to_value") for part in ("weight", "bias")]  # fmt: skip
+        return KandinskyImageSRWeightMapping._targets([], qkv)
 
     @staticmethod
     def get_flash_transformer_mapping() -> list[WeightTarget]:
-        return [
-            *KandinskyImageSRWeightMapping._get_shared_transformer_mapping(),
-            WeightTarget(
-                to_pattern="bridge.weight",
-                from_pattern=["bridge.weight"],
-            ),
-            WeightTarget(
-                to_pattern="bridge_bias",
-                from_pattern=["bridge_bias"],
-            ),
-            WeightTarget(
-                to_pattern="visual_transformer_blocks.{block}.self_attention.qkv.weight",
-                from_pattern=["visual_transformer_blocks.{block}.self_attention.qkv.weight"],
-            ),
-            WeightTarget(
-                to_pattern="visual_transformer_blocks.{block}.self_attention.qkv.bias",
-                from_pattern=["visual_transformer_blocks.{block}.self_attention.qkv.bias"],
-            ),
-        ]
+        return KandinskyImageSRWeightMapping._targets(
+            ["bridge.weight", "bridge_bias"], ["self_attention.qkv.weight", "self_attention.qkv.bias"]
+        )
 
     @staticmethod
-    def _get_shared_transformer_mapping() -> list[WeightTarget]:
-        return [
-            WeightTarget(
-                to_pattern="time_embed_table",
-                from_pattern=["time_embed_table"],
-            ),
-            WeightTarget(
-                to_pattern="visual_embeddings.in_layer.weight",
-                from_pattern=["visual_embeddings.in_layer.weight"],
-            ),
-            WeightTarget(
-                to_pattern="visual_embeddings.in_layer.bias",
-                from_pattern=["visual_embeddings.in_layer.bias"],
-            ),
-            WeightTarget(
-                to_pattern="out_layer.modulation.out_layer.weight",
-                from_pattern=["out_layer.modulation.out_layer.weight"],
-            ),
-            WeightTarget(
-                to_pattern="out_layer.modulation.out_layer.bias",
-                from_pattern=["out_layer.modulation.out_layer.bias"],
-            ),
-            WeightTarget(
-                to_pattern="out_layer.out_layer.weight",
-                from_pattern=["out_layer.out_layer.weight"],
-            ),
-            WeightTarget(
-                to_pattern="out_layer.out_layer.bias",
-                from_pattern=["out_layer.out_layer.bias"],
-            ),
-            WeightTarget(
-                to_pattern="visual_transformer_blocks.{block}.visual_modulation_table",
-                from_pattern=["visual_transformer_blocks.{block}.visual_modulation_table"],
-            ),
-            WeightTarget(
-                to_pattern="visual_transformer_blocks.{block}.xattn_bias_table",
-                from_pattern=["visual_transformer_blocks.{block}.xattn_bias_table"],
-            ),
-            WeightTarget(
-                to_pattern="visual_transformer_blocks.{block}.self_attention.query_norm.weight",
-                from_pattern=["visual_transformer_blocks.{block}.self_attention.query_norm.weight"],
-            ),
-            WeightTarget(
-                to_pattern="visual_transformer_blocks.{block}.self_attention.key_norm.weight",
-                from_pattern=["visual_transformer_blocks.{block}.self_attention.key_norm.weight"],
-            ),
-            WeightTarget(
-                to_pattern="visual_transformer_blocks.{block}.self_attention.out_layer.weight",
-                from_pattern=["visual_transformer_blocks.{block}.self_attention.out_layer.weight"],
-            ),
-            WeightTarget(
-                to_pattern="visual_transformer_blocks.{block}.self_attention.out_layer.bias",
-                from_pattern=["visual_transformer_blocks.{block}.self_attention.out_layer.bias"],
-            ),
-            WeightTarget(
-                to_pattern="visual_transformer_blocks.{block}.feed_forward.in_layer.weight",
-                from_pattern=["visual_transformer_blocks.{block}.feed_forward.in_layer.weight"],
-            ),
-            WeightTarget(
-                to_pattern="visual_transformer_blocks.{block}.feed_forward.out_layer.weight",
-                from_pattern=["visual_transformer_blocks.{block}.feed_forward.out_layer.weight"],
-            ),
-        ]
+    def _targets(names: list[str], block_names: list[str]) -> list[WeightTarget]:
+        names = KandinskyImageSRWeightMapping._SHARED + names
+        names += [f"visual_transformer_blocks.{{block}}.{name}" for name in KandinskyImageSRWeightMapping._SHARED_BLOCK + block_names]  # fmt: skip
+        return [WeightTarget(to_pattern=name, from_pattern=[name]) for name in names]

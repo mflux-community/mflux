@@ -1290,6 +1290,7 @@ AVAILABLE_MODELS = {
         max_sequence_length=None,
         supports_guidance=False,
         requires_sigma_shift=False,
+        mflux_repo_stem="kandinsky-imagesr-2.0",
     ),
     "kandinsky-imagesr-2.0-flash": ModelConfig(
         priority=46,
@@ -1303,5 +1304,6 @@ AVAILABLE_MODELS = {
         supports_guidance=False,
         requires_sigma_shift=False,
         transformer_overrides={"num_visual_blocks": 47, "flash": True},
+        mflux_repo_stem="kandinsky-imagesr-2.0-flash",
     ),
 }

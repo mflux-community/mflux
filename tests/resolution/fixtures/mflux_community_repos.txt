@@ -33,6 +33,8 @@ flux2-klein-9b-kv bf16 q3 q4 q5 q6 q8
 ideogram-4 bf16 q3 q4 q5 q6 q8
 iris-3b bf16 q3 q4 q5 q6 q8
 iris-3b-turbo bf16 q3 q4 q5 q6 q8
+kandinsky-imagesr-2.0 bf16 q3 q4 q5 q6 q8
+kandinsky-imagesr-2.0-flash bf16 q3 q4 q5 q6 q8
 krea-2-raw bf16 q3 q4 q5 q6 q8
 krea-2-turbo bf16 q3 q4 q5 q6 q8
 ming-image-0-1 bf16 q3 q4 q5 q6 q8

@@ -36,6 +36,8 @@ class TestKandinskyImageSRCommand:
             ("kandinskylab/Kandinsky-ImageSR-2.0", "kandinsky-imagesr-2.0"),
             ("kandinskylab/Kandinsky-ImageSR-2.0-Flash", "kandinsky-imagesr-2.0-flash"),
             ("/models/kandinsky-imagesr-2.0-flash-q8", "kandinsky-imagesr-2.0-flash"),
+            ("mflux-community/kandinsky-imagesr-2.0-mflux-q8", "kandinsky-imagesr-2.0"),
+            ("mflux-community/kandinsky-imagesr-2.0-flash-mflux-q8", "kandinsky-imagesr-2.0-flash"),
         ],
     )
     def test_aliases_and_repo_ids_resolve(self, monkeypatch, alias, expected_key):
@@ -89,6 +91,28 @@ class TestKandinskyImageSRCommand:
         args.overlap = bad_overlap
         with pytest.raises(ValueError, match="overlap must lie in"):
             KandinskyImageSRCommand.validate(args)
+
+    @pytest.mark.parametrize(
+        ("argv", "message"),
+        [
+            (["--overlap", "0.9"], "overlap must lie in [0.05, 0.75], got 0.9"),
+            (["--one-step-t", "0.123"], "one_step_t=0.123 is not present in this baked model"),
+            (["--image-path", "nope.png"], "Input image does not exist: nope.png"),
+        ],
+    )
+    def test_main_reports_bad_input_in_one_line_before_loading(self, monkeypatch, tmp_path, capsys, argv, message):
+        src = tmp_path / "photo.png"
+        src.write_bytes(b"")
+        load = MagicMock()
+        monkeypatch.setattr(KandinskyImageSRCommand, "load", staticmethod(load))
+        monkeypatch.setattr(sys, "argv", ["mflux-upscale-kandinsky-imagesr", "--image-path", str(src), *argv])
+
+        with pytest.raises(SystemExit) as exc_info:
+            kandinsky_imagesr_upscale.main()
+
+        assert exc_info.value.code == 2
+        assert f"error: {message}" in capsys.readouterr().err
+        load.assert_not_called()
 
     def test_main_formats_output_with_seed_and_image_name(self, monkeypatch, tmp_path):
         src = tmp_path / "photo.png"

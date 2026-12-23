@@ -22,7 +22,7 @@ from mflux.models.kandinsky_imagesr.variants.upscale.kandinsky_imagesr_util impo
 
 @pytest.mark.fast
 class TestKandinskyImageSRTransformerAndUtils:
-    def test_4b_tiny_transformer_forward_shape_and_timestep_validation(self):
+    def test_4b_tiny_transformer_forward_shape_and_latent_size_validation(self):
         transformer = KandinskyImageSRTransformer(
             in_visual_dim=16,
             out_visual_dim=16,
@@ -41,9 +41,6 @@ class TestKandinskyImageSRTransformerAndUtils:
 
         with pytest.raises(ValueError, match="expects 4x4 latents"):
             transformer(mx.zeros((1, 1, 6, 6, 16), dtype=mx.bfloat16), timestep=0.244)
-
-        with pytest.raises(ValueError, match="not present in this baked model"):
-            transformer(hidden, timestep=0.19)
 
     def test_flash_tiny_transformer_forward_arbitrary_rectangular_shape(self):
         transformer = KandinskyImageSRTransformer(
@@ -158,6 +155,9 @@ class TestKandinskyImageSRTransformerAndUtils:
 
         with pytest.raises(ValueError, match="integer from 0 to 8"):
             KandinskyImageSRUtil.resolve_timestep(4, None, True, BAKED_TIMESTEPS)
+
+        with pytest.raises(ValueError, match="not present in this baked model"):
+            KandinskyImageSRUtil.resolve_timestep(4, 0.19, None, BAKED_TIMESTEPS)
 
     def test_end_to_end_pipeline_mock_4b_and_flash(self):
         class IdentityVAE:

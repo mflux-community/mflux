@@ -8,6 +8,8 @@ from mflux.models.kandinsky_imagesr.weights.kandinsky_imagesr_weight_mapping imp
 class KandinskyImageSRWeightDefinition:
     # Keep patch input/output heads and FP32 output modulation dense when quantizing.
     _UNQUANTIZED_PREFIXES = ("visual_embeddings.", "out_layer.")
+    _NUM_BLOCKS = 50
+    _TRANSFORMER_MAPPING_GETTER = KandinskyImageSRWeightMapping.get_transformer_mapping
 
     @staticmethod
     def resolve(
@@ -18,8 +20,8 @@ class KandinskyImageSRWeightDefinition:
             return KandinskyImageSRFlashWeightDefinition
         return KandinskyImageSRWeightDefinition
 
-    @staticmethod
-    def get_components() -> List[ComponentDefinition]:
+    @classmethod
+    def get_components(cls) -> List[ComponentDefinition]:
         return [
             ComponentDefinition(
                 name="vae",
@@ -31,10 +33,10 @@ class KandinskyImageSRWeightDefinition:
             ComponentDefinition(
                 name="transformer",
                 hf_subdir="transformer",
-                num_blocks=50,
+                num_blocks=cls._NUM_BLOCKS,
                 # Preserve native mixed precision: FP32 modulation/bias/time tables, BF16 weights.
                 precision=None,
-                mapping_getter=KandinskyImageSRWeightMapping.get_transformer_mapping,
+                mapping_getter=cls._TRANSFORMER_MAPPING_GETTER,
             ),
         ]
 
@@ -61,21 +63,5 @@ class KandinskyImageSRWeightDefinition:
 
 
 class KandinskyImageSRFlashWeightDefinition(KandinskyImageSRWeightDefinition):
-    @staticmethod
-    def get_components() -> List[ComponentDefinition]:
-        return [
-            ComponentDefinition(
-                name="vae",
-                hf_subdir="vae",
-                num_blocks=4,
-                precision=ModelConfig.precision,
-                mapping_getter=KandinskyImageSRWeightMapping.get_vae_mapping,
-            ),
-            ComponentDefinition(
-                name="transformer",
-                hf_subdir="transformer",
-                num_blocks=47,
-                precision=None,
-                mapping_getter=KandinskyImageSRWeightMapping.get_flash_transformer_mapping,
-            ),
-        ]
+    _NUM_BLOCKS = 47
+    _TRANSFORMER_MAPPING_GETTER = KandinskyImageSRWeightMapping.get_flash_transformer_mapping

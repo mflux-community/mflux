@@ -11,83 +11,18 @@ from mflux.models.kandinsky_imagesr.model.kandinsky_imagesr_transformer.visual_e
 )
 
 BAKED_TIMESTEPS: tuple[float, ...] = (
-    0.005,
-    0.01,
-    0.015,
-    0.02,
-    0.025,
-    0.035,
-    0.05,
-    0.07,
-    0.086,
-    0.1,
-    0.118,
-    0.134,
-    0.15,
-    0.17,
-    0.18,
-    0.1885,
-    0.207,
-    0.21,
-    0.2255,
-    0.244,
-    0.27,
-    0.278,
-    0.3,
-    0.312,
-    0.346,
-    0.38,
-)
+    0.005, 0.01, 0.015, 0.02, 0.025, 0.035, 0.05, 0.07, 0.086, 0.1, 0.118, 0.134, 0.15,
+    0.17, 0.18, 0.1885, 0.207, 0.21, 0.2255, 0.244, 0.27, 0.278, 0.3, 0.312, 0.346, 0.38,
+)  # fmt: skip
 
 FLASH_LAYOUT: tuple[tuple[int, int], ...] = (
-    (12, 1280),
-    (12, 1280),
-    (10, 1280),
-    (12, 1280),
-    (10, 2560),
-    (16, 2560),
-    (16, 3840),
-    (20, 5120),
-    (20, 5120),
-    (18, 5120),
-    (20, 5120),
-    (20, 5120),
-    (18, 6400),
-    (20, 5120),
-    (20, 6400),
-    (20, 7680),
-    (20, 8960),
-    (20, 7680),
-    (20, 7680),
-    (20, 7680),
-    (20, 7680),
-    (20, 8960),
-    (20, 8960),
-    (20, 8960),
-    (20, 8960),
-    (18, 7680),
-    (20, 7680),
-    (20, 7680),
-    (12, 8960),
-    (18, 7680),
-    (18, 7680),
-    (20, 7680),
-    (12, 6400),
-    (10, 3840),
-    (8, 2560),
-    (4, 1280),
-    (6, 1280),
-    (4, 1280),
-    (6, 1280),
-    (8, 1280),
-    (4, 1280),
-    (2, 1280),
-    (2, 1280),
-    (4, 1280),
-    (2, 1280),
-    (4, 1280),
-    (4, 1280),
-)
+    (12, 1280), (12, 1280), (10, 1280), (12, 1280), (10, 2560), (16, 2560), (16, 3840), (20, 5120),
+    (20, 5120), (18, 5120), (20, 5120), (20, 5120), (18, 6400), (20, 5120), (20, 6400), (20, 7680),
+    (20, 8960), (20, 7680), (20, 7680), (20, 7680), (20, 7680), (20, 8960), (20, 8960), (20, 8960),
+    (20, 8960), (18, 7680), (20, 7680), (20, 7680), (12, 8960), (18, 7680), (18, 7680), (20, 7680),
+    (12, 6400), (10, 3840), (8, 2560), (4, 1280), (6, 1280), (4, 1280), (6, 1280), (8, 1280),
+    (4, 1280), (2, 1280), (2, 1280), (4, 1280), (2, 1280), (4, 1280), (4, 1280),
+)  # fmt: skip
 
 
 class KandinskyImageSRTransformer(nn.Module):
@@ -163,20 +98,6 @@ class KandinskyImageSRTransformer(nn.Module):
         self.out_layer = Kandinsky5OutLayer(model_dim, time_dim, out_visual_dim, patch_size)
         self.time_embed_table = mx.zeros((len(self.baked_timesteps), time_dim), dtype=mx.float32)
 
-    def resolve_timestep_index(self, timestep: float) -> int:
-        best_index = 0
-        best_distance = float("inf")
-        for index, candidate in enumerate(self.baked_timesteps):
-            distance = abs(timestep - candidate)
-            if distance < best_distance:
-                best_distance = distance
-                best_index = index
-        if best_distance > 1e-6:
-            raise ValueError(
-                f"one_step_t={timestep} is not present in this baked model; available values: {list(self.baked_timesteps)}"
-            )
-        return best_index
-
     def __call__(
         self,
         hidden_states: mx.array,
@@ -189,7 +110,8 @@ class KandinskyImageSRTransformer(nn.Module):
                 f"got {tuple(hidden_states.shape[2:4])}"
             )
 
-        timestep_index = self.resolve_timestep_index(timestep)
+        # KandinskyImageSRUtil.resolve_timestep has already refused a timestep that is not baked.
+        timestep_index = min(range(len(self.baked_timesteps)), key=lambda i: abs(self.baked_timesteps[i] - timestep))
         time_embed = self.time_embed_table[timestep_index : timestep_index + 1]
 
         visual_embed = self.visual_embeddings(hidden_states.astype(mx.bfloat16))

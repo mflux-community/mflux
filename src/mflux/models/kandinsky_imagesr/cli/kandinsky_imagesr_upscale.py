@@ -126,8 +126,10 @@ class KandinskyImageSRCommand:
                 if not dir_images:
                     print(f"No images found in directory: {image_path}")
                 expanded.extend(dir_images)
-            else:
+            elif image_path.exists():
                 expanded.append(image_path)
+            else:
+                raise FileNotFoundError(f"Input image does not exist: {image_path}")
         return expanded
 
     @staticmethod
@@ -159,9 +161,13 @@ class KandinskyImageSRCommand:
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    try:
+        KandinskyImageSRCommand.validate(args)
+        image_paths = KandinskyImageSRCommand.expand_image_paths(args.image_path)
+    except (ValueError, FileNotFoundError) as exc:
+        parser.error(str(exc))
     CommandLineParser.warn_ignored_options(IGNORED_OPTIONS)
 
-    image_paths = KandinskyImageSRCommand.expand_image_paths(args.image_path)
     if not image_paths:
         print("No images to upscale.")
         return
