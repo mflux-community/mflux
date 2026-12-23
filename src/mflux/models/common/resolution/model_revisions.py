@@ -46,6 +46,8 @@ class ModelRevisions:
         "inclusionAI/Ming-Image-0.1-Design": "208087ada1486931692c1896f38d4cd16ff3df82",
         "InstantX/FLUX.1-dev-Controlnet-Canny": "e7cee4b2afa335bf8f913f2b044764b1a1b01881",
         "jasperai/Flux.1-dev-Controlnet-Upscaler": "866bf7df8056351506e264551a37a3035e571954",
+        "kandinskylab/Kandinsky-ImageSR-2.0": "8282a763d733ca85c05ec239f0b8056b8248c0bd",
+        "kandinskylab/Kandinsky-ImageSR-2.0-Flash": "18fa6a871d88c80bc02c92cfe36e8d8eaf98bff6",
         "krea/Krea-2-Raw": "6b0ece7fffb640c5e3bcbe0a7f10f66b8e60a603",
         "krea/Krea-2-Turbo": "98e0fe118d17c9e3547fbb2e25acdbae2cadf7c7",
         "lllyasviel/Annotators": "982e7edaec38759d914a963c48c4726685de7d96",

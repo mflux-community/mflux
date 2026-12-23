@@ -19,6 +19,7 @@ PATTERNS = ["transformer/*.safetensors", "vae/*.safetensors"]
 SAVED = ["transformer", "vae"]
 
 # The mflux-community model repos on 2026-11-06, one stem per line with the levels it has.
+# The two kandinsky-imagesr stems were added on 2026-12-23, before the org published them (#1066).
 LISTING = Path(__file__).parent / "fixtures" / "mflux_community_repos.txt"
 
 
@@ -260,7 +261,7 @@ def test_every_stem_and_level_resolves_to_a_repo_in_the_org():
     from mflux.cli.defaults.defaults import QUANTIZE_CHOICES
 
     listing = _org_listing()
-    assert len(listing) == 50
+    assert len(listing) == 52
     for key, config in AVAILABLE_MODELS.items():
         stem = config.mflux_repo_stem
         if stem is None:

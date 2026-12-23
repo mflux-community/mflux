@@ -294,6 +294,7 @@ def test_old_text_export_keeps_packed_modulation_and_drops_frequency_buffer(tmp_
 @pytest.mark.parametrize("bits", [None, 8])
 @pytest.mark.parametrize("bake_lora", [False, True])
 def test_edit_lora_save_reload_preserves_adapter_once(tmp_path, monkeypatch, bits, bake_lora):
+    mx.random.seed(0)  # With unseeded weights about 1 run in 100 leaves the LoRA effect below the tolerance.
     model = TinyEdit.make(bits)
     before = TinyEdit.output(model)
     base_path = tmp_path / "base"

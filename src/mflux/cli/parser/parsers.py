@@ -172,6 +172,44 @@ class CommandLineParser(argparse.ArgumentParser):
         seedvr2_group.add_argument("--resolution", "-r", type=int_or_special_value, default=384, help="Target resolution for the shortest edge (pixels) or scale factor (e.g., '2x').")
         seedvr2_group.add_argument("--softness", type=float, default=0.0, help="Value between 0.0 (off, factor 1) and 1.0 (max, factor 8). Default: 0.0.")
 
+    def add_kandinsky_imagesr_upscale_arguments(self) -> None:
+        imagesr_group = self.add_argument_group("Kandinsky ImageSR 2.0 upscale configuration")
+        imagesr_group.add_argument(
+            "--image-path",
+            "-i",
+            type=Path,
+            required=True,
+            nargs="+",
+            help="Path to the input image(s) or directories to upscale or enhance.",
+        )
+        imagesr_group.add_argument(
+            "--upscale-factor",
+            type=int,
+            choices=(1, 2, 4),
+            default=4,
+            help="Upscale factor: 1 for native-resolution enhancement, 2 or 4 for upscaling. Default: 4.",
+        )
+        strength_group = imagesr_group.add_mutually_exclusive_group(required=False)
+        strength_group.add_argument(
+            "--creativity",
+            type=int,
+            choices=tuple(range(9)),
+            default=None,
+            help="Calibrated detail/creativity level 0..8 (4 is the default preset). Mutually exclusive with --one-step-t.",
+        )
+        strength_group.add_argument(
+            "--one-step-t",
+            type=finite_float,
+            default=None,
+            help="Raw baked flow timestep in (0, 1). Mutually exclusive with --creativity.",
+        )
+        imagesr_group.add_argument(
+            "--overlap",
+            type=open_unit_float,
+            default=0.25,
+            help="Tile overlap fraction in [0.05, 0.75]. Default: 0.25.",
+        )
+
     def add_model_arguments(self, path_type: t.Literal["load", "save"] = "load", require_model_arg: bool = True, default_model: str | None = None) -> None:
         # `default_model` is the model this CLI runs when --model is omitted. It is only
         # read to resolve defaults that depend on the model (--steps); it is deliberately

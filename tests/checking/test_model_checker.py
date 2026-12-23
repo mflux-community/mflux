@@ -481,6 +481,26 @@ def test_dreamlite_saved_package_passes_in_its_component_directories(tmp_path, d
     assert (result.check, result.format, result.problems) == ("pass", "mflux", ())
 
 
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    ("key", "transformer_fixture"),
+    [
+        ("kandinsky-imagesr-2.0", "kandinsky_imagesr_2_0_transformer.txt"),
+        ("kandinsky-imagesr-2.0-flash", "kandinsky_imagesr_2_0_flash_transformer.txt"),
+    ],
+)
+def test_kandinsky_imagesr_upstream_package_passes(tmp_path, monkeypatch, key, transformer_fixture):
+    monkeypatch.setattr(ModelChecker, "_resolve_model_key", staticmethod(lambda reference, base_model=None: key))
+    vae_names = (SENSENOVA_KEYS / "flux1_schnell_vae.txt").read_text().split()
+    transformer_names = (SENSENOVA_KEYS / transformer_fixture).read_text().split()
+    write_safetensors(tmp_path / "vae" / "diffusion_pytorch_model.safetensors", names=vae_names)
+    write_safetensors(tmp_path / "transformer" / "diffusion_pytorch_model.safetensors", names=transformer_names)
+
+    result = ModelChecker.check(str(tmp_path))
+
+    assert (result.check, result.format, result.problems) == ("pass", "safetensors", ())
+
+
 # Set these variables to run the known-model cases on a host that has the packages:
 #   MFLUX_CHECK_KNOWN_HF_MODEL     a Hugging Face reference in the local cache (safetensors format)
 #   MFLUX_CHECK_KNOWN_MFLUX_MODEL  a local path to an MFlux-saved package
