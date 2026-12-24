@@ -201,6 +201,21 @@ Measured as a decode of saved latents, with only the VAE loaded. Test setup: App
 | Default (strips) | 1.6 GB | 5.6 GB | 1.27 s | 43–51 dB |
 | `--vae-full-precision` | 7.3 GB | 28.5 GB | 0.96 s | identical on the test Mac |
 
+## Streaming from the SSD (`--ssd-stream`)
+`mflux-generate-flux2` and `mflux-generate-flux2-edit` support `--ssd-stream` (Python: `ssd_stream=True`) on checkpoints saved in the mflux layout (`mflux-save` or an `mflux-community` repo). The text-encoder layers and the transformer's double-stream and single-stream blocks run one at a time from the SSD. See [SSD streaming](../common/README.md#ssd-streaming---ssd-stream) for how it works.
+
+```sh
+mflux-generate-flux2 \
+  --model /path/to/flux2-klein-mflux \
+  --ssd-stream --mlx-cache-limit-gb 0.5 \
+  --prompt "A red fox walks through a snowy forest at dusk."
+```
+
+- `--ssd-stream` stops with an error before reading weights when combined with a quantizing `-q/--quantize` bit width (`3`–`8`), with `-q none` (`off`/`0`) on a built-in model name, or with `--bake-lora` and a `--lora`. Stream a pre-quantized checkpoint without passing `-q`, or use `-q bf16` (`-q 16`) with a built-in model name to select the `mflux-community` bf16 repo. With `--ssd-stream`, the CLI keeps `--lora` as runtime layers unless `--bake-lora` is explicitly passed (in Python, pass `bake_lora=False`).
+- With `--small-text-encoder`, the small encoder stays resident and only the transformer streams.
+- `--compute-precision` is applied before wrapping, so streamed weights are cast to the layer's compute dtype as they load.
+- The denoising step is not compiled with `mx.compile` while streaming, and `save_model()` raises on a streamed model.
+
 ## Notes
 - FLUX.2 does not support `--negative-prompt`.
 - Distilled FLUX.2 variants use `--guidance 1.0`. Base variants support guidance values above `1.0`.

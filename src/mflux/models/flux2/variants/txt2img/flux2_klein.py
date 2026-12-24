@@ -31,6 +31,7 @@ class Flux2Klein(nn.Module):
     text_encoder: Qwen3TextEncoder | Flux2SmallTextEncoder | Flux2PrunedTextEncoder | None
     small_text_encoder: bool = False
     small_decoder: bool = False
+    ssd_stream: bool = False
 
     def __init__(
         self,
@@ -43,6 +44,7 @@ class Flux2Klein(nn.Module):
         compute_precision: mx.Dtype | None = None,
         small_text_encoder: bool = False,
         small_decoder: bool = False,
+        ssd_stream: bool = False,
     ):
         super().__init__()
         Flux2Initializer.init(
@@ -56,6 +58,7 @@ class Flux2Klein(nn.Module):
             compute_precision=compute_precision,
             small_text_encoder=small_text_encoder,
             small_decoder=small_decoder,
+            ssd_stream=ssd_stream,
         )
 
     def generate_image(
@@ -101,7 +104,8 @@ class Flux2Klein(nn.Module):
         # 3. Denoising loop
         ctx = self.callbacks.start(seed=seed, prompt=prompt, config=config)
         ctx.before_loop(latents)
-        predict = self._predict(self.transformer)
+        # A compiled trace would not see the weights the streamer installs and removes around each block.
+        predict = self._predict(self.transformer, compile_predict=not self.ssd_stream)
         for t in config.time_steps:
             try:
                 # 3.t Predict the noise
@@ -282,7 +286,7 @@ class Flux2Klein(nn.Module):
         )
 
     @staticmethod
-    def _predict(transformer):
+    def _predict(transformer, compile_predict: bool = True):
         def predict(
             latents: mx.array,
             latent_ids: mx.array,
@@ -313,7 +317,7 @@ class Flux2Klein(nn.Module):
                 noise = negative_noise + guidance * (noise - negative_noise)
             return noise
 
-        if AppleSiliconUtil.is_m1_or_m2():
+        if not compile_predict or AppleSiliconUtil.is_m1_or_m2():
             return predict
         return mx.compile(predict)
 
