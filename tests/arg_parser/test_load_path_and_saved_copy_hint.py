@@ -5,7 +5,8 @@ from unittest.mock import patch
 import pytest
 
 from mflux.cli.parser.parsers import CommandLineParser
-from mflux.models.common.weights.saving.saved_model_info import SaveTarget
+from mflux.models.common.weights.saving.saved_model_info import SavedModelInfo, SaveTarget
+from mflux.models.flux2.cli import flux2_generate
 from mflux.models.z_image.cli import z_image_turbo_generate
 
 PARSER_LOGGER = "mflux.cli.parser.parsers"
@@ -33,6 +34,17 @@ def _train_parser() -> CommandLineParser:
     parser.add_model_arguments(require_model_arg=False)
     parser.add_training_arguments()
     return parser
+
+
+def _finished_save(folder: Path) -> Path:
+    # A finished mflux-save: the save writes mflux_model.json last.
+    folder.mkdir(parents=True)
+    (folder / SavedModelInfo.FILE_NAME).write_text("{}\n")
+    return folder
+
+
+def _hinted(caplog) -> bool:
+    return any("Found a saved copy" in message for message in caplog.messages)
 
 
 def _parse(parser: CommandLineParser, argv: list[str]):
@@ -103,8 +115,7 @@ def test_training_parses_as_before(tmp_path, capsys):
 @pytest.mark.fast
 @pytest.mark.parametrize("model_args", [["--model", "z-image-turbo"], ["--model", "zimage-turbo"], []])
 def test_hint_when_the_default_save_folder_exists(models_dir, caplog, model_args):
-    saved = models_dir / "Z-Image-Turbo-mflux-q8"
-    saved.mkdir()
+    saved = _finished_save(models_dir / "Z-Image-Turbo-mflux-q8")
     caplog.set_level(logging.INFO, logger=PARSER_LOGGER)
     args = _parse(
         z_image_turbo_generate.build_parser(),
@@ -128,46 +139,85 @@ def test_hint_when_the_default_save_folder_exists(models_dir, caplog, model_args
 )
 def test_no_hint_without_a_matching_save(models_dir, caplog, folder, argv_extra):
     if folder is not None:
-        (models_dir / folder).mkdir()
+        _finished_save(models_dir / folder)
     caplog.set_level(logging.INFO, logger=PARSER_LOGGER)
     _parse(z_image_turbo_generate.build_parser(), ["mflux-generate-z-image-turbo", *argv_extra, "--prompt", "p"])
-    assert not any("Found a saved copy" in message for message in caplog.messages)
+    assert not _hinted(caplog)
 
 
 @pytest.mark.fast
 def test_no_hint_when_model_is_already_a_folder(models_dir, caplog):
-    saved = models_dir / "Z-Image-Turbo-mflux-q8"
-    saved.mkdir()
+    saved = _finished_save(models_dir / "Z-Image-Turbo-mflux-q8")
     caplog.set_level(logging.INFO, logger=PARSER_LOGGER)
     args = _parse(
         z_image_turbo_generate.build_parser(),
         ["mflux-generate-z-image-turbo", "--model", str(saved), "-q", "8", "--prompt", "p"],
     )
     assert args.model_path == str(saved)
-    assert not any("Found a saved copy" in message for message in caplog.messages)
+    assert not _hinted(caplog)
 
 
 @pytest.mark.fast
 def test_no_hint_without_models_dir(tmp_path, monkeypatch, caplog):
     monkeypatch.delenv(SaveTarget.MODELS_DIR_ENV_VAR, raising=False)
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "Z-Image-Turbo-mflux-q8").mkdir()
+    _finished_save(tmp_path / "Z-Image-Turbo-mflux-q8")
     caplog.set_level(logging.INFO, logger=PARSER_LOGGER)
     _parse(z_image_turbo_generate.build_parser(), ["mflux-generate-z-image-turbo", "-q", "8", "--prompt", "p"])
-    assert not any("Found a saved copy" in message for message in caplog.messages)
+    assert not _hinted(caplog)
 
 
 @pytest.mark.fast
 def test_no_hint_from_save(models_dir, caplog):
-    (models_dir / "FLUX.1-dev-mflux-q8").mkdir()
+    _finished_save(models_dir / "FLUX.1-dev-mflux-q8")
     caplog.set_level(logging.INFO, logger=PARSER_LOGGER)
     _parse(_save_parser(), ["mflux-save", "--model", "dev", "-q", "8"])
-    assert not any("Found a saved copy" in message for message in caplog.messages)
+    assert not _hinted(caplog)
 
 
 @pytest.mark.fast
 def test_hint_folder_is_the_one_save_writes(models_dir):
     # The hint and mflux-save share one naming rule, so they cannot point at different folders.
-    target = SaveTarget.resolve(None, "dev", None, 4, False)
-    target.mkdir()
+    target = _finished_save(SaveTarget.resolve(None, "dev", None, 4, False))
     assert SaveTarget.existing_default("dev", 4) == target
+
+
+@pytest.mark.fast
+def test_no_hint_for_an_interrupted_save(models_dir, caplog):
+    # A save that stopped early has folders but no mflux_model.json.
+    (models_dir / "Z-Image-Turbo-mflux-q8" / "transformer").mkdir(parents=True)
+    caplog.set_level(logging.INFO, logger=PARSER_LOGGER)
+    _parse(z_image_turbo_generate.build_parser(), ["mflux-generate-z-image-turbo", "-q", "8", "--prompt", "p"])
+    assert not _hinted(caplog)
+
+
+@pytest.mark.fast
+def test_no_hint_with_base_model_and_no_model(models_dir, caplog):
+    # --base-model flux2-klein-base-9b runs the 9B base, not the CLI's default 4B, so a 4B save is not the model.
+    _finished_save(models_dir / f"{SaveTarget.base_name('flux2-klein-4b', None)}-mflux-q8")
+    caplog.set_level(logging.INFO, logger=PARSER_LOGGER)
+    _parse(flux2_generate.build_parser(), ["mflux-generate-flux2", "--base-model", "flux2-klein-base-9b", "-q", "8", "--prompt", "p"])  # fmt: off
+    assert not _hinted(caplog)
+
+
+@pytest.mark.fast
+def test_hint_quotes_a_folder_with_spaces(tmp_path, monkeypatch, caplog):
+    models = tmp_path / "My SSD" / "models"
+    models.mkdir(parents=True)
+    monkeypatch.setenv(SaveTarget.MODELS_DIR_ENV_VAR, str(models))
+    saved = _finished_save(models / "Z-Image-Turbo-mflux-q8").resolve()
+    caplog.set_level(logging.INFO, logger=PARSER_LOGGER)
+    _parse(z_image_turbo_generate.build_parser(), ["mflux-generate-z-image-turbo", "-q", "8", "--prompt", "p"])
+    assert f"Found a saved copy at {saved}. Pass --model '{saved}' to load it." in caplog.messages
+
+
+@pytest.mark.fast
+def test_an_unreadable_models_dir_does_not_stop_the_run(tmp_path, monkeypatch):
+    models = tmp_path / "models"
+    models.mkdir()
+    monkeypatch.setenv(SaveTarget.MODELS_DIR_ENV_VAR, str(models))
+    models.chmod(0)
+    try:
+        assert SaveTarget.existing_default("z-image-turbo", 8) is None
+    finally:
+        models.chmod(0o755)

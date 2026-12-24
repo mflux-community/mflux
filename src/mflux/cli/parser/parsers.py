@@ -3,6 +3,7 @@ import json
 import logging
 import math
 import random
+import shlex
 import sys
 import time
 import typing as t
@@ -949,7 +950,11 @@ class CommandLineParser(argparse.ArgumentParser):
     def _hint_saved_copy(self, namespace: argparse.Namespace) -> None:
         # A built-in name with -q N downloads that level, even when mflux-save already wrote it
         # to its default folder. Say so; the load itself does not change.
-        name = getattr(namespace, "model", None) or self.default_model
+        # --base-model without --model can pick another entry than the default model, so no hint then.
+        model = getattr(namespace, "model", None)
+        if model is None and getattr(namespace, "base_model", None) is not None:
+            return
+        name = model or self.default_model
         if name is None or getattr(namespace, "model_path", None) is not None or not isinstance(namespace.quantize, int):
             return
         from mflux.models.common.weights.saving.saved_model_info import SaveTarget
@@ -957,4 +962,4 @@ class CommandLineParser(argparse.ArgumentParser):
         key = ConfigResolution.resolve_key(name)
         saved = SaveTarget.existing_default(key, namespace.quantize) if key is not None else None
         if saved is not None:
-            logger.info(f"Found a saved copy at {saved}. Pass --model {saved} to load it.")
+            logger.info(f"Found a saved copy at {saved}. Pass --model {shlex.quote(str(saved))} to load it.")

@@ -54,12 +54,17 @@ class SaveTarget:
 
     @staticmethod
     def existing_default(key: str, quantize: int) -> Path | None:
-        # The folder an earlier mflux-save of this built-in model at -q N wrote without --path, if it is there.
+        # The folder a finished mflux-save of this built-in model at -q N wrote without --path, if it is there.
+        # Only a hint: a folder that cannot be read counts as missing, and so does an interrupted save,
+        # which has no mflux_model.json because the save writes it last.
         models_dir_value = os.environ.get(SaveTarget.MODELS_DIR_ENV_VAR)
         if not models_dir_value:
             return None
-        saved = Path(models_dir_value).expanduser().resolve() / SaveTarget._default_name(key, None, quantize)
-        return saved if saved.is_dir() else None
+        try:
+            saved = Path(models_dir_value).expanduser().resolve() / SaveTarget._default_name(key, None, quantize)
+            return saved if (saved / SavedModelInfo.FILE_NAME).is_file() else None
+        except (OSError, RuntimeError):
+            return None
 
     @staticmethod
     def base_name(key: str, model_path: str | None) -> str:
