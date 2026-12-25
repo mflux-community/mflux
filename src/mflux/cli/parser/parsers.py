@@ -353,7 +353,7 @@ class CommandLineParser(argparse.ArgumentParser):
         self.add_argument("--pid-degrade-sigma", type=float, default=0.0, help="With --pid-decode, deliberately noise the latent to this flow-matching sigma before decoding (0.0-0.8). PiD's LQ gate was distilled on latents noised at sigma~U[0.0, 0.8]; a fully clean latent (the default, sigma=0.0) is the input it saw least during training, which can show up as over-textured detail invented on smooth areas like skin. Try 0.2 if you see that. Ignored without --pid-decode.")
 
     def add_ssd_stream_arguments(self) -> None:
-        self.add_argument("--ssd-stream", action=argparse.BooleanOptionalAction, default=False, help="Keep only the layer that is running in memory and read each layer from the model's saved shards on the SSD just before it runs (and one layer ahead while it computes). Needs weight files that name each layer as the model does: an mflux-save folder or a mflux-community repo, or for Qwen-Image-2.1 also the original repo. Meant for Macs whose RAM is smaller than the model; see the README of the model.")
+        self.add_argument("--ssd-stream", action=argparse.BooleanOptionalAction, default=False, help="Keep only the layer that is running in memory and read each layer from the model's saved shards on the SSD just before it runs (and one layer ahead while it computes). Needs weight files that name each layer as the model does: an mflux-save folder or a mflux-community repo, or an original repo whose saved layer names match the model. Meant for Macs whose RAM is smaller than the model; see the README of the model.")
 
     def add_stream_lora_arguments(self) -> None:
         self.add_argument("--stream-lora", action=argparse.BooleanOptionalAction, default=False, help="With --ssd-stream, keep the first --lora file on the SSD as well and read each block's part of it just before the block runs. Takes one kohya-named LoRA file; see the MOSS-Image README.")
@@ -930,5 +930,13 @@ class CommandLineParser(argparse.ArgumentParser):
             from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
 
             namespace.quantize = PrequantizedResolution.from_cli(namespace.quantize)
+
+        if (
+            getattr(namespace, "ssd_stream", False)
+            and hasattr(namespace, "bake_lora")
+            and not self._option_was_provided("--bake-lora", "--no-bake-lora")
+        ):
+            # The streamer installs the saved weights over the layers and would drop a baked LoRA: keep it a runtime layer.
+            namespace.bake_lora = False
 
         return namespace

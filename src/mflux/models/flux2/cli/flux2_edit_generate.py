@@ -7,6 +7,7 @@ from mflux.cli.parser.parsers import CommandLineParser, lora_init_kwargs_from_ar
 from mflux.models.common.compute_precision import ComputePrecision
 from mflux.models.common.config.model_config import AVAILABLE_MODELS, ModelConfig
 from mflux.models.common.resolution.config_resolution import ConfigResolution
+from mflux.models.common.ssd_stream.ssd_stream import SSDStream
 from mflux.models.common.vae.vae_decode_options import VAEDecodeOptions
 from mflux.models.flux2.flux2_initializer import SMALL_TEXT_ENCODER_UNSUPPORTED, Flux2Initializer
 from mflux.models.flux2.latent_creator.flux2_latent_creator import Flux2LatentCreator
@@ -33,6 +34,7 @@ REJECTED_OPTIONS = {
 
 CONDITIONAL_OPTIONS = {
     **VAEDecodeOptions.conditional_options(),
+    **SSDStream.conditional_option(),
     "--small-text-encoder": {
         "condition": "FLUX.2-klein-4B / klein-base-4B and klein-9B / klein-9b-kv / klein-base-9B",
         "reason": "the small encoders only fit the 4B and 9B conditioning widths; any other model exits with an error.",
@@ -54,6 +56,7 @@ def build_parser() -> CommandLineParser:
     parser.add_image_paths_arguments()
     parser.add_image_generator_arguments(supports_metadata_config=True, supports_dimension_scale_factor=True)
     parser.add_small_decoder_arguments()
+    parser.add_ssd_stream_arguments()
     parser.add_output_arguments()
     parser.add_vae_full_precision_arguments()
     return parser
@@ -79,6 +82,15 @@ class Flux2EditCommand:
 
         if args.small_text_encoder and not Flux2Initializer.supports_small_text_encoder(model_config):
             raise ValueError(SMALL_TEXT_ENCODER_UNSUPPORTED)
+        if args.ssd_stream:
+            SSDStream.validate(
+                args.quantize,
+                args.lora_paths,
+                args.bake_lora,
+                allow_upstream=False,
+                model_path=args.model_path,
+                model_config=model_config,
+            )
         return model_config
 
     @staticmethod
@@ -90,6 +102,7 @@ class Flux2EditCommand:
             compute_precision=ComputePrecision.dtype_for(args.compute_precision),
             small_text_encoder=args.small_text_encoder,
             small_decoder=args.small_decoder,
+            ssd_stream=args.ssd_stream,
             **lora_init_kwargs_from_args(args),
         )
         VAEDecodeOptions.apply(args, model)

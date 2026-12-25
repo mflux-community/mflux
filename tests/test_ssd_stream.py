@@ -226,3 +226,180 @@ def test_vae_tiling_options_are_reported_as_ignored_with_ssd_stream(monkeypatch)
     monkeypatch.setattr("sys.argv", ["mflux-generate-moss-image", "--ssd-stream", "--vae-tiling"])
     with pytest.warns(UserWarning, match="--vae-tiling is ignored"):
         CommandLineParser.warn_ignored_options(SSD_STREAM_IGNORED_OPTIONS)
+
+
+def test_resolve_root_raises_when_no_local_directory_is_found(monkeypatch):
+    from mflux.models.common.resolution.path_resolution import PathResolution
+    from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
+    from mflux.models.common.ssd_stream.ssd_stream import SSDStream
+
+    monkeypatch.setattr(
+        PrequantizedResolution, "layout", staticmethod(lambda _: {"upstream_patterns": [], "saved_subdirs": []})
+    )
+    monkeypatch.setattr(PathResolution, "resolve", staticmethod(lambda **_: None))
+    with pytest.raises(ValueError, match="could not resolve"):
+        SSDStream.resolve_root("/nonexistent", object())
+
+
+def test_weights_root_guards_upstream_and_resolves_python_bf16(monkeypatch):
+    from mflux.models.common.config import ModelConfig
+    from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
+    from mflux.models.common.ssd_stream.ssd_stream import SSDStream
+    from mflux.models.flux2.weights.flux2_weight_definition import Flux2KleinWeightDefinition
+    from mflux.utils.generated_image import GeneratedImage
+
+    config = ModelConfig.flux2_klein_4b()
+
+    # Python API (model_path=None, _cli_request=None) resolves to the mflux-community bf16 repo
+    # and records weights provenance on both a fresh load and after another model was loaded.
+    monkeypatch.setattr(PrequantizedResolution, "_cli_request", None)
+    monkeypatch.setattr(GeneratedImage, "weights_repo", None)
+    assert (
+        SSDStream.weights_root(
+            config,
+            None,
+            None,
+            has_loras=False,
+            bake_lora=True,
+            definition=Flux2KleinWeightDefinition,
+            ssd_stream=True,
+        )
+        == "mflux-community/flux2-klein-4b-mflux-bf16"
+    )
+    assert GeneratedImage.weights_repo == "mflux-community/flux2-klein-4b-mflux-bf16"
+
+    monkeypatch.setattr(GeneratedImage, "weights_repo", "mflux-community/flux2-klein-9b-mflux-q8")
+    assert (
+        SSDStream.weights_root(
+            config,
+            None,
+            None,
+            has_loras=False,
+            bake_lora=True,
+            definition=Flux2KleinWeightDefinition,
+            ssd_stream=True,
+        )
+        == "mflux-community/flux2-klein-4b-mflux-bf16"
+    )
+    assert GeneratedImage.weights_repo == "mflux-community/flux2-klein-4b-mflux-bf16"
+
+    # Explicit upstream repo id is refused before any download and preserves active provenance.
+    monkeypatch.setattr(GeneratedImage, "weights_repo", "mflux-community/flux2-klein-9b-mflux-q8")
+    with pytest.raises(ValueError, match="mflux layout"):
+        SSDStream.weights_root(
+            config,
+            config.model_name,
+            None,
+            has_loras=False,
+            bake_lora=True,
+            definition=Flux2KleinWeightDefinition,
+            ssd_stream=True,
+        )
+    assert GeneratedImage.weights_repo == "mflux-community/flux2-klein-9b-mflux-q8"
+
+    # CLI -q none (UPSTREAM) is refused before any download and preserves active provenance.
+    monkeypatch.setattr(PrequantizedResolution, "_cli_request", PrequantizedResolution.UPSTREAM)
+    with pytest.raises(ValueError, match="-q none"):
+        SSDStream.weights_root(
+            config,
+            None,
+            None,
+            has_loras=False,
+            bake_lora=True,
+            definition=Flux2KleinWeightDefinition,
+            ssd_stream=True,
+        )
+    assert GeneratedImage.weights_repo == "mflux-community/flux2-klein-9b-mflux-q8"
+
+    # Explicit local path clears weights_repo provenance (not a redirected built-in repo).
+    monkeypatch.setattr(PrequantizedResolution, "_cli_request", None)
+    assert (
+        SSDStream.weights_root(
+            config,
+            "/models/flux2-klein-mflux",
+            None,
+            has_loras=False,
+            bake_lora=True,
+            definition=Flux2KleinWeightDefinition,
+            ssd_stream=True,
+        )
+        == "/models/flux2-klein-mflux"
+    )
+    assert GeneratedImage.weights_repo is None
+
+    # CLI AUTO with cached upstream does NOT redirect to upstream (Rule 6 is bypassed).
+    monkeypatch.setattr(PrequantizedResolution, "_cli_request", PrequantizedResolution.AUTO)
+    monkeypatch.setattr(PrequantizedResolution, "_memory_bytes", staticmethod(lambda: 8 * 2**30))
+    monkeypatch.setattr(PrequantizedResolution, "_upstream_cached", staticmethod(lambda repo, patterns: bool(patterns)))
+    monkeypatch.setattr(PrequantizedResolution, "_repo_cached", staticmethod(lambda repo, subdirs: False))
+    assert (
+        SSDStream.weights_root(
+            config,
+            None,
+            None,
+            has_loras=False,
+            bake_lora=True,
+            definition=Flux2KleinWeightDefinition,
+            ssd_stream=True,
+        )
+        == "mflux-community/flux2-klein-4b-mflux-q3"
+    )
+    assert GeneratedImage.weights_repo == "mflux-community/flux2-klein-4b-mflux-q3"
+
+
+def test_weights_root_accepts_derived_from_name_configs_and_rejects_upstream(monkeypatch):
+    from mflux.models.common.config import ModelConfig
+    from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
+    from mflux.models.common.ssd_stream.ssd_stream import SSDStream
+    from mflux.models.flux2.weights.flux2_weight_definition import Flux2KleinWeightDefinition
+    from mflux.utils.generated_image import GeneratedImage
+
+    monkeypatch.setattr(PrequantizedResolution, "_cli_request", None)
+
+    mflux_repo_cfg = ModelConfig.from_name("mflux-community/flux2-klein-4b-mflux-q4")
+    for model_path in (None, "mflux-community/flux2-klein-4b-mflux-q4"):
+        monkeypatch.setattr(GeneratedImage, "weights_repo", "mflux-community/flux2-klein-9b-mflux-q8")
+        assert (
+            SSDStream.weights_root(
+                mflux_repo_cfg,
+                model_path,
+                None,
+                has_loras=False,
+                bake_lora=True,
+                definition=Flux2KleinWeightDefinition,
+                ssd_stream=True,
+            )
+            == "mflux-community/flux2-klein-4b-mflux-q4"
+        )
+        assert GeneratedImage.weights_repo is None
+
+    local_cfg = ModelConfig.from_name("/models/my-flux2-mflux-q4", base_model="flux2-klein-4b")
+    monkeypatch.setattr(GeneratedImage, "weights_repo", "mflux-community/flux2-klein-9b-mflux-q8")
+    assert (
+        SSDStream.weights_root(
+            local_cfg,
+            None,
+            None,
+            has_loras=False,
+            bake_lora=True,
+            definition=Flux2KleinWeightDefinition,
+            ssd_stream=True,
+        )
+        == "/models/my-flux2-mflux-q4"
+    )
+    assert GeneratedImage.weights_repo is None
+
+    upstream_cfg = ModelConfig.from_name("black-forest-labs/FLUX.2-klein-4B", base_model="flux2-klein-4b")
+    monkeypatch.setattr(GeneratedImage, "weights_repo", "mflux-community/flux2-klein-9b-mflux-q8")
+    for cfg in (upstream_cfg, mflux_repo_cfg):
+        with pytest.raises(ValueError, match="mflux layout"):
+            SSDStream.weights_root(
+                cfg,
+                "black-forest-labs/FLUX.2-klein-4B",
+                None,
+                has_loras=False,
+                bake_lora=True,
+                definition=Flux2KleinWeightDefinition,
+                ssd_stream=True,
+            )
+        assert GeneratedImage.weights_repo == "mflux-community/flux2-klein-9b-mflux-q8"

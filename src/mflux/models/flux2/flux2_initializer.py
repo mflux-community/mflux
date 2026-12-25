@@ -4,7 +4,7 @@ from mflux.callbacks.callback_registry import CallbackRegistry
 from mflux.models.common.compute_precision import ComputePrecision
 from mflux.models.common.config import ModelConfig
 from mflux.models.common.lora.mapping.lora_loader import LoRALoader
-from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
+from mflux.models.common.ssd_stream.ssd_stream import SSDStream
 from mflux.models.common.tokenizer import TokenizerLoader
 from mflux.models.common.vae.block_decoder import VAEBlockDecoder
 from mflux.models.common.weights.loading.loaded_weights import LoadedWeights
@@ -47,21 +47,33 @@ class Flux2Initializer:
         compute_precision: mx.Dtype | None = None,
         small_text_encoder: bool = False,
         small_decoder: bool = False,
+        ssd_stream: bool = False,
     ) -> None:
         if small_text_encoder:
             Flux2Initializer.validate_small_text_encoder(model_config)
+        if ssd_stream:
+            SSDStream.validate(
+                quantize,
+                lora_paths,
+                bake_lora,
+                allow_upstream=False,
+                model_path=model_path,
+                model_config=model_config,
+            )
         precision = ComputePrecision(compute_precision)
         definition = Flux2KleinNoTextEncoderWeightDefinition if small_text_encoder else Flux2KleinWeightDefinition
-        path = PrequantizedResolution.weights_root(
+        path = SSDStream.weights_root(
             model_config,
             model_path,
             quantize,
             has_loras=bool(lora_paths),
             bake_lora=bake_lora,
-            **PrequantizedResolution.layout(definition),
+            definition=definition,
+            ssd_stream=ssd_stream,
         )
         Flux2Initializer._init_config(model, model_config)
         model.small_text_encoder = small_text_encoder
+        model.ssd_stream = ssd_stream
         if small_text_encoder:
             weights = Flux2Initializer._load_weights_without_text_encoder(path)
         else:
@@ -79,6 +91,8 @@ class Flux2Initializer:
         if compute_precision is not None:
             # Last, so it casts the final parameters, whatever quantization and LoRA produced.
             model.transformer.apply_compute_precision(precision)
+        if ssd_stream:
+            Flux2Initializer._apply_ssd_stream(model, path, definition)
 
     @staticmethod
     def supports_small_text_encoder(model_config: ModelConfig) -> bool:
@@ -171,4 +185,24 @@ class Flux2Initializer:
             lora_scales=lora_scales,
             bake_lora=bake_lora,
             dense_weights=weights.dense_component("transformer"),
+        )
+
+    @staticmethod
+    def _apply_ssd_stream(model, path: str, definition) -> None:
+        root = SSDStream.resolve_root(path, definition)
+        if not model.small_text_encoder:
+            SSDStream.wrap_component(
+                root,
+                "text_encoder",
+                [(model.text_encoder.layers, "layers.")],
+                cycle=False,
+            )
+        SSDStream.wrap_component(
+            root,
+            "transformer",
+            [
+                (model.transformer.transformer_blocks, "transformer_blocks."),
+                (model.transformer.single_transformer_blocks, "single_transformer_blocks."),
+            ],
+            cycle=True,
         )
