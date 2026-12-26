@@ -61,6 +61,9 @@ jobs:
           # never read a PR-planted uv.toml / [tool.uv] config.
           path: pr
           persist-credentials: false
+          # checkout v7 refuses fork PR code under pull_request_target without this input.
+          # It is safe here because no step executes the code (see SECURITY BOUNDARY).
+          allow-unsafe-pr-checkout: true
 
       - name: Record checked-out revision
         working-directory: pr
