@@ -2,6 +2,7 @@ import mlx.core as mx
 import pytest
 from mlx import nn
 
+from mflux.models.common.lora.layer.dense_weight import dense_weight
 from mflux.models.common.lora.layer.linear_lora_layer import LoRALinear
 from mflux.models.common.lora.mapping.lora_loader import LoRALoader
 from mflux.models.common.lora.mapping.lora_saver import LoRASaver
@@ -59,6 +60,27 @@ def test_bake_reports_the_share_on_quantized_layers(bits, stored, size, low, hig
     assert isinstance(block.proj, nn.QuantizedLinear)
     assert len(kept) == 1
     assert low < kept[0] < high
+
+
+@pytest.mark.parametrize("bits", [None, 8])
+def test_a_dora_reports_the_same_share_as_the_plain_lora_it_equals(bits):
+    # With the row norm of W + delta as its magnitude, a DoRA is the plain LoRA with the same factors.
+    shares = []
+    for dora in (False, True):
+        block = _Block(mx.bfloat16, 1e-3)
+        if bits is not None:
+            block.proj.linear = block.proj.linear.to_quantized(group_size=64, bits=bits)
+        if dora:
+            base = dense_weight(block.proj.linear, dtype=mx.float32)
+            merged = base + block.proj.delta_weight(dtype=mx.float32)
+            block.proj.dora_scale = mx.linalg.norm(merged, axis=1, keepdims=True)
+        kept = []
+        LoRASaver.bake_and_strip_lora(block, kept=kept)
+        assert len(kept) == 1
+        shares.append(kept[0])
+
+    assert shares[0] < 0.9
+    assert shares[1] == pytest.approx(shares[0], abs=0.02)
 
 
 @pytest.mark.parametrize(("size", "warned"), [(1e-3, True), (0.1, False)])

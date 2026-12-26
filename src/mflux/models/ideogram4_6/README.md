@@ -5,9 +5,9 @@ MFLUX supports [Ideogram 4.6 dev](https://huggingface.co/ideogram-ai/Ideogram-4.
 
 It is a different network from [Ideogram 4](../ideogram4/README.md) (one transformer, not two; plain prompts, not JSON captions; no classifier-free guidance), and it has its own commands.
 
-**Supported in mflux:** text-to-image, editing with one or more reference images, snapback, quantization (`-q 4`, `-q 6`, `-q 8`), `mflux-save`, `--low-ram`, stepwise output and metadata export.
+**Supported in mflux:** text-to-image, editing with one or more reference images, snapback, quantization (`-q 4`, `-q 6`, `-q 8`), LoRA (including DoRA), `mflux-save`, `--low-ram`, stepwise output and metadata export.
 
-**Not supported yet:** LoRA and training.
+**Not supported yet:** training, and the magic prompt (the LoRA in the Hugging Face repo that rewrites prompts).
 
 ![Ideogram 4.6 Example](../../assets/ideogram4_6.jpg)
 
@@ -107,6 +107,19 @@ The two Ideogram 4.6 commands load a saved model from any directory. `mflux-chec
 
 > [!WARNING]
 > mflux downloads about 35 GB for the bf16 checkpoint.
+
+## LoRA
+
+Both commands take `--lora PATH [SCALE]`, repeatable:
+
+```sh
+mflux-generate-ideogram4.6 \
+  --prompt 'cel-shaded anime style illustration of a girl with a red umbrella at a rainy train station' \
+  --lora ideogram4.6-anime-classic-hd.safetensors 1.0 \
+  --seed 3
+```
+
+Adapters saved by ComfyUI and ai-toolkit name the attention as Ideogram's fused `attention.qkv` and `attention.o`; diffusers-style files use `to_q`/`to_k`/`to_v` and `to_out.0`. Both load. DoRA adapters (a `.dora_scale` next to the LoRA matrices) are applied with their magnitudes.
 
 ## Notes
 - `--negative-prompt` is not supported and exits with an error. The model has no classifier-free guidance.

@@ -2,6 +2,7 @@ import mlx.core as mx
 
 from mflux.callbacks.callback_registry import CallbackRegistry
 from mflux.models.common.config import ModelConfig
+from mflux.models.common.lora.mapping.lora_loader import LoRALoader
 from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
 from mflux.models.common.tokenizer import TokenizerLoader
 from mflux.models.common.vae.block_decoder import VAEBlockDecoder
@@ -11,7 +12,7 @@ from mflux.models.common.weights.loading.weight_loader import WeightLoader
 from mflux.models.flux2.model.flux2_vae.vae import Flux2VAE
 from mflux.models.ideogram4_6.model.ideogram4_6_text_encoder import Ideogram46TextEncoder
 from mflux.models.ideogram4_6.model.ideogram4_6_transformer import Ideogram46Transformer
-from mflux.models.ideogram4_6.weights import Ideogram46WeightDefinition
+from mflux.models.ideogram4_6.weights import Ideogram46LoRAMapping, Ideogram46WeightDefinition
 
 
 class Ideogram46Initializer:
@@ -21,11 +22,16 @@ class Ideogram46Initializer:
         model_config: ModelConfig,
         quantize: int | None,
         model_path: str | None = None,
+        lora_paths: list[str] | None = None,
+        lora_scales: list[float] | None = None,
+        bake_lora: bool = True,
     ) -> None:
         path = PrequantizedResolution.weights_root(
             model_config,
             model_path,
             quantize,
+            has_loras=bool(lora_paths),
+            bake_lora=bake_lora,
             **PrequantizedResolution.layout(Ideogram46WeightDefinition),
         )
         Ideogram46Initializer._init_config(model, model_config)
@@ -33,6 +39,14 @@ class Ideogram46Initializer:
         Ideogram46Initializer._init_tokenizers(model, path)
         Ideogram46Initializer._init_models(model)
         Ideogram46Initializer._apply_weights(model, weights, quantize)
+        model.lora_paths, model.lora_scales = LoRALoader.load_and_apply_lora(
+            lora_mapping=Ideogram46LoRAMapping.get_mapping(),
+            transformer=model.transformer,
+            lora_paths=lora_paths,
+            lora_scales=lora_scales,
+            bake_lora=bake_lora,
+            dense_weights=weights.dense_component("transformer"),
+        )
         del weights
         mx.eval(model.parameters())
         mx.clear_cache()
