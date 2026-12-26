@@ -125,6 +125,49 @@ ci-extract:
     uv run --no-sync python scripts/ci_extract_models.py
     @echo "✅ Extraction complete."
 
+# Approve pending CI runs for new-contributor fork PRs.
+# Branch protection requires lint/tests/py311-smoke/release-note/extract to pass, but
+# fork runs from contributors new to GitHub sit in action_required until a maintainer
+# approves them. Each approval is bound to one open PR: the run must be a pull_request
+# run with the PR's head SHA, head repository and head branch, and the PR head is read
+# again just before the approval so a push in between is not approved.
+# See the "New Contributors" discussion (#1048).
+approve-new-contributors:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    repo="mflux-community/mflux"
+    # Capture in a checked assignment so a failed enumeration aborts under set -e;
+    # a process substitution would swallow the failure and report a false "0 approved".
+    prs=$(gh pr list -R "$repo" --state open --limit 1000 --json number --jq '.[].number')
+    approved=0
+    skipped=0
+    for pr in $prs; do
+      info=$(gh pr view "$pr" -R "$repo" --json headRefOid,headRefName,headRepository,headRepositoryOwner \
+        --jq '[.headRefOid, .headRefName, (.headRepositoryOwner.login + "/" + .headRepository.name)] | @tsv')
+      IFS=$'\t' read -r sha branch head_repo <<< "$info"
+      # The branch name comes from the contributor: pass it to jq as data (--arg), never as query text.
+      runs=$(gh api --paginate "repos/$repo/actions/runs?status=action_required&event=pull_request&head_sha=$sha&per_page=100" \
+        | jq -r --arg sha "$sha" --arg branch "$branch" --arg repo "$head_repo" \
+          '.workflow_runs[] | select(.head_sha == $sha and .head_branch == $branch and .head_repository.full_name == $repo) | .id')
+      for id in $runs; do
+        # Re-read the PR head: skip the run if the PR closed or moved since the list above.
+        now=$(gh pr view "$pr" -R "$repo" --json state,headRefOid --jq '.state + " " + .headRefOid')
+        if [ "$now" != "OPEN $sha" ]; then
+          echo "⚠️  run $id skipped: PR #$pr changed"
+          skipped=$((skipped + 1))
+          continue
+        fi
+        if gh api "repos/$repo/actions/runs/$id/approve" -X POST >/dev/null 2>&1; then
+          echo "✅ approved run $id (PR #$pr, sha ${sha:0:8})"
+          approved=$((approved + 1))
+        else
+          echo "⚠️  run $id not approved (already approved or not eligible)"
+          skipped=$((skipped + 1))
+        fi
+      done
+    done
+    echo "Done: $approved approved, $skipped skipped."
+
 # Remove the virtual environment
 clean:
     @echo "🧼 Cleaning up venv."

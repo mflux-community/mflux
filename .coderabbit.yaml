@@ -7,7 +7,7 @@ reviews:
   high_level_summary: true
   poem: false
   review_status: true
-  collapse_walkthrough: false
+  collapse_walkthrough: true
   auto_review:
     enabled: true
     drafts: false
@@ -26,6 +26,12 @@ reviews:
       enabled: false
   pre_merge_checks:
     docstrings:
+      mode: "off"
+    # The release-note CI check (.github/workflows/release-note.yml) already enforces the
+    # PR description rule and re-runs on body edits. CodeRabbit's Description check
+    # duplicates it and posts a large templated failure comment (e.g. #1035). One rule,
+    # one owner: turn the bot's copy off.
+    description:
       mode: "off"
   path_filters:
     # Skip binaries, generated images, and golden reference outputs.
