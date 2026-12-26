@@ -3,11 +3,11 @@ This directory contains MFLUX's MLX implementation of **Ideogram 4.6 dev**.
 
 MFLUX supports [Ideogram 4.6 dev](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev) from Ideogram: a 9.3B-parameter single-stream transformer with a Qwen3-VL-8B text encoder and the FLUX.2 VAE. One model does text-to-image generation and editing with reference images. It runs 12 steps without guidance and is strong at rendering text inside images.
 
-It is a different network from [Ideogram 4](../ideogram4/README.md) (one transformer, not two; plain prompts, not JSON captions; no classifier-free guidance), and it has its own commands.
+It is a different network from [Ideogram 4](../ideogram4/README.md) (one transformer, not two; plain prompts as well as JSON captions; no classifier-free guidance), and it has its own commands.
 
-**Supported in mflux:** text-to-image, editing with one or more reference images, snapback, quantization (`-q 4`, `-q 6`, `-q 8`), `mflux-save`, `--low-ram`, stepwise output and metadata export.
+**Supported in mflux:** text-to-image, editing with one or more reference images, snapback, quantization (`-q 4`, `-q 6`, `-q 8`), LoRA (including DoRA), the magic prompt (`--magic-prompt`), `mflux-save`, `--low-ram`, stepwise output and metadata export.
 
-**Not supported yet:** LoRA and training.
+**Not supported yet:** training.
 
 ![Ideogram 4.6 Example](../../assets/ideogram4_6.jpg)
 
@@ -107,6 +107,67 @@ The two Ideogram 4.6 commands load a saved model from any directory. `mflux-chec
 
 > [!WARNING]
 > mflux downloads about 35 GB for the bf16 checkpoint.
+
+## LoRA
+
+Both commands take `--lora PATH [SCALE]`, repeatable:
+
+```sh
+mflux-generate-ideogram4.6 \
+  --prompt 'cel-shaded anime style illustration of a girl with a red umbrella at a rainy train station' \
+  --lora ideogram4.6-anime-classic-hd.safetensors 1.0 \
+  --seed 3
+```
+
+Adapters saved by ComfyUI and ai-toolkit name the attention as Ideogram's fused `attention.qkv` and `attention.o`; diffusers-style files use `to_q`/`to_k`/`to_v` and `to_out.0`. Both load. DoRA adapters (a `.dora_scale` next to the LoRA matrices) are applied with their magnitudes.
+
+## Magic prompt
+
+The model takes plain prompts, but it was trained on long JSON captions and Ideogram's model card says it gives its best results with them. Ideogram ships a LoRA for the text encoder (`magic_prompt_lora/` in the Hugging Face repository) that writes such a caption from a plain prompt, and `--magic-prompt` runs it in both commands:
+
+```sh
+mflux-generate-ideogram4.6 \
+  --prompt 'a red fox reading a newspaper in a cafe' \
+  --magic-prompt \
+  -q 8 \
+  --seed 7
+```
+
+- Text-to-image takes two calls to the LLM: the prompt becomes a brief, and the brief becomes the caption. An edit takes one call, which sees the reference images and writes an edit instruction.
+- The rewrite runs once per run, before the image model loads, and every seed uses its caption. It is sampled (temperature 0.7, top-k 20, top-p 0.8, as the adapter's `generation_config.json` says), with the first seed.
+- The caption is printed and becomes the `prompt` of the metadata; what you typed is kept as `original_prompt`. To reuse or edit a caption, pass it as `--prompt` without `--magic-prompt`.
+- `-C` with a sidecar of such a run replays the caption as it is. With `--magic-prompt` as well, the rewrite starts again from `original_prompt`, not from the caption.
+- A caption without the parts the format requires (`compositional_deconstruction` with `background` and `elements`, or the five keys of an edit's `instruction_caption`) still generates, with a warning that names them. Ideogram's own pipeline refuses such a caption. In Python they are in `expansion.missing`.
+- The LLM may write up to 4096 tokens and the image model reads at most 2048. A longer caption is an error of the rewrite, before the image model loads.
+- The LLM is the repository's Qwen3-VL-8B with its vision tower, the output head and the adapter. The image model does not use any of the three, so the rewrite loads its own copy and releases it before the image model loads. `-q` quantizes that copy too (the adapter and the output head stay in float).
+- It reads `text_encoder/` and `magic_prompt_lora/` of [ideogram-ai/Ideogram-4.6-dev](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev) (about 18 GB), also when the image model comes from an `mflux-save` checkpoint or a pre-quantized repository: those keep only the part of the text encoder that image generation reads.
+
+Measured on an M4 Pro (64 GB) with MLX 0.32.0, for the text-to-image prompt above (two calls, about 1,400 to 1,600 tokens written in total). An edit makes one call and is faster:
+
+| Rewrite model | Peak memory of the rewrite | Time |
+|---|---|---|
+| bf16 (no `-q`) | 19.9 GB | 158 s |
+| `-q 8` | 13.1 GB | 142 s |
+
+The rewrite is over before the image model loads, so the peak of the run is the larger of the two. Without `-q` the rewrite model is bf16, also when the image model is a quantized `mflux-save` checkpoint: pass `-q` to quantize it.
+
+<details>
+<summary>Python API</summary>
+
+```python
+from mflux.models.ideogram4_6 import Ideogram46
+from mflux.models.ideogram4_6.magic_prompt import Ideogram46MagicPrompt
+
+prompt = "a red fox reading a newspaper in a cafe"
+magic_prompt = Ideogram46MagicPrompt(quantize=8)
+expansion = magic_prompt.expand(prompt, aspect_ratio="1:1", seed=7)  # reference_images=[...] for an edit
+del magic_prompt  # frees the LLM before the image model loads
+
+model = Ideogram46(quantize=8)
+image = model.generate_image(seed=7, prompt=expansion.caption, original_prompt=prompt)
+image.save("fox.png")
+```
+</details>
 
 ## Notes
 - `--negative-prompt` is not supported and exits with an error. The model has no classifier-free guidance.
