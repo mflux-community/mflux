@@ -231,9 +231,9 @@ def mflux_in_context_edit_minimal_argv() -> list[str]:
 
 
 @pytest.mark.fast
-def test_model_path_requires_model_arg(mflux_generate_parser):
-    # when loading a model via --path, the model name still need to be specified
-    with patch("sys.argv", "mflux-generate", "--path", "/some/saved/model"):
+def test_path_is_rejected_on_load_commands(mflux_generate_parser):
+    # --path only sets where mflux-save writes; a saved folder loads through --model
+    with patch("sys.argv", ["mflux-generate", "--path", "/some/saved/model"]):
         assert pytest.raises(SystemExit, mflux_generate_parser.parse_args)
 
 

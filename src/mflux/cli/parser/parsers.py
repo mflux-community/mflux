@@ -1,7 +1,9 @@
 import argparse
 import json
+import logging
 import math
 import random
+import shlex
 import sys
 import time
 import typing as t
@@ -16,6 +18,8 @@ from mflux.models.common.schedulers import SCHEDULER_REGISTRY
 from mflux.models.flux.variants.in_context.utils.in_context_loras import LORA_NAME_MAP
 from mflux.utils import box_values, scale_factor
 from mflux.utils.logging_util import LoggingUtil
+
+logger = logging.getLogger(__name__)
 
 
 def finite_float(value: str) -> float:
@@ -126,6 +130,7 @@ def vae_tile_size(value: str) -> int:
 
 # fmt: off
 class CommandLineParser(argparse.ArgumentParser):
+    LOAD_PATH_ERROR = "--path only sets where mflux-save writes. To load a saved folder, pass it as --model <folder>."
 
     def __init__(self, *args, **kwargs):
         # Abbreviated long options (argparse's prefix matching) are rejected: option
@@ -147,6 +152,7 @@ class CommandLineParser(argparse.ArgumentParser):
         self.require_redux_image_paths = False
         self.default_model = None
         self.quantize_from_cli = False
+        self.loads_model = False
         self.add_argument("--verbose", "-v", action="store_true", default=False, help="Enable verbose (debug-level) logging.")
 
     def add_general_arguments(self) -> None:
@@ -217,6 +223,7 @@ class CommandLineParser(argparse.ArgumentParser):
         # and the model_path computation below keep their "user named nothing" signal.
         self.require_model_arg = require_model_arg
         self.default_model = default_model
+        self.loads_model = path_type == "load"
         self.add_argument("--model", "-m", type=str, required=require_model_arg, action=ModelSpecAction, help=f"The model to use: a built-in model name ({', '.join(ui_defaults.canonical_model_choices())}) or any of its aliases, a HuggingFace repo org/model, or a local path.")
         if path_type == "save":
             # Not required here: mflux-save picks a folder in $MFLUX_MODELS_DIR when --path is missing.
@@ -518,6 +525,10 @@ class CommandLineParser(argparse.ArgumentParser):
             self.error(f"--image takes one PATH and an optional STRENGTH but got {len(group)} values: {' '.join(group)}\nTip: --image photo.jpg 0.6")  # fmt: off
 
     def parse_args(self) -> argparse.Namespace:  # type: ignore
+        # Checked on argv, not as a hidden option, so --help, completions and mflux-capabilities
+        # never list a --path that load commands do not take.
+        if self.loads_model and "--path" not in self._option_string_actions and self._option_was_provided("--path"):
+            self.error(CommandLineParser.LOAD_PATH_ERROR)
         namespace = super().parse_args()
         LoggingUtil.configure_logging(verbose=getattr(namespace, "verbose", False))
 
@@ -931,4 +942,24 @@ class CommandLineParser(argparse.ArgumentParser):
 
             namespace.quantize = PrequantizedResolution.from_cli(namespace.quantize)
 
+        if self.loads_model and not has_training_args:
+            self._hint_saved_copy(namespace)
+
         return namespace
+
+    def _hint_saved_copy(self, namespace: argparse.Namespace) -> None:
+        # A built-in name with -q N downloads that level, even when mflux-save already wrote it
+        # to its default folder. Say so; the load itself does not change.
+        # --base-model without --model can pick another entry than the default model, so no hint then.
+        model = getattr(namespace, "model", None)
+        if model is None and getattr(namespace, "base_model", None) is not None:
+            return
+        name = model or self.default_model
+        if name is None or getattr(namespace, "model_path", None) is not None or not isinstance(namespace.quantize, int):
+            return
+        from mflux.models.common.weights.saving.saved_model_info import SaveTarget
+
+        key = ConfigResolution.resolve_key(name)
+        saved = SaveTarget.existing_default(key, namespace.quantize) if key is not None else None
+        if saved is not None:
+            logger.info(f"Found a saved copy at {saved}. Pass --model {shlex.quote(str(saved))} to load it.")
