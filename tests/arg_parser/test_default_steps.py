@@ -259,3 +259,11 @@ def test_invalid_base_model_leaves_the_default_for_the_validator_to_reject():
 )
 def test_parser_steps_default_follows_the_custom_checkpoint(monkeypatch, module, argv, expected_key):
     assert _parse(monkeypatch, module, argv).steps == ui_defaults.MODEL_INFERENCE_STEPS[expected_key]
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("module", [flux2_generate, flux2_edit_generate])
+@pytest.mark.parametrize("size", ["4b", "9b"])
+def test_flux2_klein_base_community_repos_default_to_50_steps(monkeypatch, module, size):
+    repo = f"mflux-community/flux-2-klein-base-{size}-mflux-q4"
+    assert _parse(monkeypatch, module, ["--model", repo]).steps == 50

@@ -21,7 +21,8 @@ mflux-generate-flux2 \
 ```
 
 ## Base model example
-Base (non-distilled) FLUX.2 models use more steps and allow guidance > 1.0:
+The 4B and 9B FLUX.2 Klein Base models default to 50 steps and allow guidance above 1.0.
+The same defaults apply when you use a community model such as `--model mflux-community/flux-2-klein-base-9b-mflux-q4`.
 
 > [!WARNING]
 > Base (non-distilled) FLUX.2 Klein models are typically slower and worse for general image editing, but can be successfully used for training.

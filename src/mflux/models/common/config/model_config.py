@@ -753,6 +753,7 @@ AVAILABLE_MODELS = {
         aliases=[
             "flux2-klein-base-4b",
             "flux2-klein-base-4B",
+            "flux-2-klein-base-4b",
             "flux2-base-4b",
             "flux2-base-4B",
             "klein-base-4b",
@@ -783,6 +784,7 @@ AVAILABLE_MODELS = {
         aliases=[
             "flux2-klein-base-9b",
             "flux2-klein-base-9B",
+            "flux-2-klein-base-9b",
             "flux2-base-9b",
             "flux2-base-9B",
             "klein-base-9b",
