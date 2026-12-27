@@ -263,7 +263,16 @@ def test_parser_steps_default_follows_the_custom_checkpoint(monkeypatch, module,
 
 @pytest.mark.fast
 @pytest.mark.parametrize("module", [flux2_generate, flux2_edit_generate])
-@pytest.mark.parametrize("size", ["4b", "9b"])
-def test_flux2_klein_base_community_repos_default_to_50_steps(monkeypatch, module, size):
-    repo = f"mflux-community/flux-2-klein-base-{size}-mflux-q4"
-    assert _parse(monkeypatch, module, ["--model", repo]).steps == 50
+@pytest.mark.parametrize(
+    "model",
+    [
+        "mflux-community/flux-2-klein-base-4b-mflux-q4",
+        "mflux-community/flux-2-klein-base-9b-mflux-q4",
+        "flux-2-klein-base-4b",
+        "flux-2-klein-base-9b",
+    ],
+)
+def test_flux2_klein_base_defaults_to_50_steps_without_changing_the_path(monkeypatch, module, model):
+    args = _parse(monkeypatch, module, ["--model", model])
+    assert args.model_path == model
+    assert args.steps == 50
