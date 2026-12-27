@@ -48,14 +48,16 @@ jobs:
           mentions = " ".join(f"@{m}" for m in maintainers)
           author = os.environ["AUTHOR"]
           pr_number = os.environ["PR_NUMBER"]
-          pr_title = os.environ["PR_TITLE"]
+          # The title is contributor text. A code span keeps mentions, links and images in it
+          # inert. Backticks are replaced so that the title cannot close the span.
+          pr_title = " ".join(os.environ["PR_TITLE"].replace("`", "'").split())
           pr_url = os.environ["PR_URL"]
           assoc = os.environ["AUTHOR_ASSOC"]
           head_repo = os.environ["HEAD_REPO"]
 
           body = (
               f"### New contributor: @{author}\n\n"
-              f"- **PR:** #{pr_number} — {pr_title}\n"
+              f"- **PR:** #{pr_number} — `{pr_title}`\n"
               f"- **Link:** {pr_url}\n"
               f"- **Fork:** `{head_repo}`\n"
               f"- **Association:** `{assoc}`\n\n"

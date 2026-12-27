@@ -141,6 +141,7 @@ approve-new-contributors:
     prs=$(gh pr list -R "$repo" --state open --limit 1000 --json number --jq '.[].number')
     approved=0
     skipped=0
+    failed=0
     for pr in $prs; do
       info=$(gh pr view "$pr" -R "$repo" --json headRefOid,headRefName,headRepository,headRepositoryOwner \
         --jq '[.headRefOid, .headRefName, (.headRepositoryOwner.login + "/" + .headRepository.name)] | @tsv')
@@ -157,16 +158,17 @@ approve-new-contributors:
           skipped=$((skipped + 1))
           continue
         fi
-        if gh api "repos/$repo/actions/runs/$id/approve" -X POST >/dev/null 2>&1; then
+        if err=$(gh api "repos/$repo/actions/runs/$id/approve" -X POST 2>&1 >/dev/null); then
           echo "✅ approved run $id (PR #$pr, sha ${sha:0:8})"
           approved=$((approved + 1))
         else
-          echo "⚠️  run $id not approved (already approved or not eligible)"
-          skipped=$((skipped + 1))
+          echo "❌ run $id not approved (PR #$pr): $err"
+          failed=$((failed + 1))
         fi
       done
     done
-    echo "Done: $approved approved, $skipped skipped."
+    echo "Done: $approved approved, $skipped skipped, $failed failed."
+    [ "$failed" -eq 0 ]
 
 # Remove the virtual environment
 clean:

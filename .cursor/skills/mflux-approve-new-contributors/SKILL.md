@@ -28,13 +28,15 @@ the PR head again just before it approves, so stale snapshots and PRs that moved
 just approve-new-contributors
 ```
 
-Report the printed summary: how many runs were approved, how many were skipped.
+Report the printed summary: how many runs were approved, skipped and failed. If an approval
+fails, the recipe prints the GitHub error and exits with a non-zero status. Report that error.
 
 If `just` is unavailable, do it directly with `gh`:
 
 ```sh
 set -euo pipefail
 repo="mflux-community/mflux"
+failed=0
 # Checked assignments: a failed gh call aborts the script instead of looping over nothing.
 prs=$(gh pr list -R "$repo" --state open --limit 1000 --json number --jq '.[].number')
 for pr in $(printf '%s\n' "$prs"); do
@@ -48,9 +50,15 @@ for pr in $(printf '%s\n' "$prs"); do
   for id in $(printf '%s\n' "$runs"); do
     # Re-read the PR head just before approving.
     [ "$(gh pr view "$pr" -R "$repo" --json state,headRefOid --jq '.state + " " + .headRefOid')" = "OPEN $sha" ] || continue
-    gh api "repos/$repo/actions/runs/$id/approve" -X POST && echo "approved $id (PR #$pr)"
+    if gh api "repos/$repo/actions/runs/$id/approve" -X POST >/dev/null; then
+      echo "approved $id (PR #$pr)"
+    else
+      echo "failed $id (PR #$pr)"
+      failed=$((failed + 1))
+    fi
   done
 done
+[ "$failed" -eq 0 ]
 ```
 
 ## After approving
