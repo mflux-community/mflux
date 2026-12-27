@@ -9,9 +9,13 @@ on:
 permissions:
   contents: read
 
+# Never drop push-to-main runs (see tests.yml): a per-SHA group lets every merge's manifest
+# extraction complete even when several merges land close together.
+# PR runs share a per-ref group and cancel when superseded.
+# Publishing to the HF bucket is a separate job (`publish`) with its own serialized group.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   extract:
@@ -40,6 +44,43 @@ jobs:
       # don't ship just, and installing it for one call isn't worth the dependency.
       - name: Extract model registry
         run: uv run --no-sync python scripts/ci_extract_models.py
+
+      - name: Upload manifest
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ci-cache
+          path: .ci_cache
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  # One publish at a time. The group is serialized (cancel-in-progress: false) and keeps every
+  # waiting run (queue: max), so a late older run cannot replace the run for the newest commit. For a push, the
+  # head-of-main check runs inside this serialized section, so no second publish can start
+  # between the check and the sync. An older run that finishes extraction late sees that main
+  # moved and skips. The check fails closed: if the lookup fails, the run skips, and the next
+  # push republishes.
+  publish:
+    needs: extract
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ci-extract-publish-${{ github.event_name == 'push' && 'main' || format('dev-{0}', github.repository_owner) }}
+      cancel-in-progress: false
+      queue: max
+
+    steps:
+      - name: Download manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: ci-cache
+          path: .ci_cache
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@ae62891fec2bb8e7d6c99fc78c9fec3a63790f8d  # v10.0.0
+        with:
+          version: "0.12.4"
 
       - name: Resolve HF bucket destination
         id: dest
@@ -72,6 +113,25 @@ jobs:
           # Routed through env rather than expanded into the script; the value is
           # built from repo/owner names today, the hygiene keeps it that way.
           DEST: ${{ steps.dest.outputs.path }}
-        run: >
-          uvx --from 'huggingface_hub>=1.13,<2'
-          hf sync .ci_cache "$DEST"
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          RUN_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$EVENT" = "push" ]; then
+            HEAD_SHA=""
+            for attempt in 1 2 3; do
+              HEAD_SHA=$(gh api "repos/$REPO/commits/main" --jq .sha) && break
+              HEAD_SHA=""
+              sleep 5
+            done
+            if [ -z "$HEAD_SHA" ]; then
+              echo "::warning::Could not read the head of main; skipping manifest publish for $RUN_SHA"
+              exit 0
+            fi
+            if [ "$HEAD_SHA" != "$RUN_SHA" ]; then
+              echo "main moved to $HEAD_SHA; skipping manifest publish for $RUN_SHA"
+              exit 0
+            fi
+          fi
+          uvx --from 'huggingface_hub>=1.13,<2' hf sync .ci_cache "$DEST"
