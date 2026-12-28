@@ -10,6 +10,7 @@ from mflux.utils.exceptions import PromptFileReadError, StopImageGenerationExcep
 from mflux.utils.prompt_util import PromptUtil
 
 DEFAULT_MODEL = "ming-image-design"
+FAMILY_MODELS = ("ming-image-0.2-design",)
 
 IGNORED_OPTIONS = {
     "--negative-prompt": "Ming's negative condition is the zeroed prompt embedding; there is no negative text.",
@@ -18,7 +19,7 @@ IGNORED_OPTIONS = {
 
 
 def build_parser() -> CommandLineParser:
-    parser = CommandLineParser(description="Generate an image (RGBA) using inclusionAI Ming-Image-0.1-Design.")
+    parser = CommandLineParser(description="Generate an RGBA image with Ming-Image Design 0.1 (default) or 0.2.")
     parser.add_general_arguments()
     parser.add_model_arguments(require_model_arg=False, default_model=DEFAULT_MODEL)
     parser.add_image_generator_arguments(supports_metadata_config=True)
@@ -46,7 +47,13 @@ def main():
     CommandLineParser.warn_ignored_options(IGNORED_OPTIONS)
 
     model = MingImage(
-        model_config=ConfigResolution.resolve_restricted(args.model, DEFAULT_MODEL, model_path=args.model_path),
+        model_config=ConfigResolution.resolve_restricted(
+            args.model,
+            DEFAULT_MODEL,
+            model_path=args.model_path,
+            extra_keys=FAMILY_MODELS,
+            base_model=args.base_model,
+        ),
         quantize=args.quantize,
         text_encoder_quantize=args.text_encoder_quantize,
         model_path=args.model_path,
