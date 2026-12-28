@@ -2,6 +2,7 @@ import argparse
 import json
 import math
 import random
+import re
 import sys
 import time
 import typing as t
@@ -690,12 +691,28 @@ class CommandLineParser(argparse.ArgumentParser):
             if namespace.guidance == guidance_default and guidance_from_metadata is not None:
                 namespace.guidance = guidance_from_metadata
             if namespace.quantize is None:
-                namespace.quantize = prior_gen_metadata.get("quantize", None)
-                if namespace.quantize is None and "quantize" in prior_gen_metadata:
-                    # The recorded run was unquantized: replay it on the upstream weights, not the memory tier (#938)
-                    from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
+                restored_quantize = prior_gen_metadata.get("quantize", None)
+                replay_source = getattr(namespace, "model", None)
+                if (
+                    getattr(namespace, "ssd_stream", False)
+                    and restored_quantize is not None
+                    and self._is_prequantized_weights_source(replay_source)
+                ):
+                    # Replaying pre-quantized weights with --ssd-stream: the weights already carry their bit width,
+                    # so restoring quantize from metadata would make SSDStream.validate reject it as -q.
+                    pass
+                else:
+                    namespace.quantize = restored_quantize
+                    if namespace.quantize is None and "quantize" in prior_gen_metadata:
+                        # The recorded run was unquantized: replay it on the upstream weights, not the memory tier (#938);
+                        # with --ssd-stream, prefer the mflux-community bf16 repo so models that cannot stream upstream still work.
+                        from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
 
-                    namespace.quantize = PrequantizedResolution.UPSTREAM
+                        namespace.quantize = (
+                            PrequantizedResolution.BF16
+                            if getattr(namespace, "ssd_stream", False)
+                            else PrequantizedResolution.UPSTREAM
+                        )
             seed_from_metadata = prior_gen_metadata.get("seed", None)
             if namespace.seed is None and seed_from_metadata is not None:
                 namespace.seed = [seed_from_metadata]
@@ -940,3 +957,47 @@ class CommandLineParser(argparse.ArgumentParser):
             namespace.bake_lora = False
 
         return namespace
+
+    @staticmethod
+    def _is_prequantized_weights_source(source: str | None) -> bool:
+        if not source or source in ui_defaults.model_choices():
+            return False
+        from mflux.models.common.config.model_config import AVAILABLE_MODELS
+
+        if source in {config.model_name for config in AVAILABLE_MODELS.values()}:
+            return False
+        if re.search(r"-mflux-(?:bf16|fp8)(?:-lora\d+)?$", source, re.IGNORECASE):
+            return False
+        from mflux.models.common.weights.saving.saved_model_info import SaveTarget, UpstreamLocator
+
+        root = Path(source).expanduser()
+        if not root.is_dir():
+            snapshot = UpstreamLocator.find(None, source).snapshot
+            root = snapshot if snapshot is not None and snapshot.is_dir() else None
+        if root is not None:
+            has_index = any(root.glob("model.safetensors.index.json")) or any(
+                root.glob("*/model.safetensors.index.json")
+            )
+            if has_index:
+                return SaveTarget.stored_quantization(str(root)) is not None
+            shards = [*root.glob("*.safetensors"), *root.glob("*/*.safetensors")]
+            if shards:
+                return CommandLineParser._shard_has_quantization(shards)
+        return True
+
+    @staticmethod
+    def _shard_has_quantization(shards: list[Path]) -> bool:
+        for shard in sorted(shards):
+            try:
+                with shard.open("rb") as handle:
+                    header_len = int.from_bytes(handle.read(8), "little")
+                    if header_len == 0 or header_len > 16 * 1024 * 1024:
+                        continue
+                    header = json.loads(handle.read(header_len).decode("utf-8"))
+                level = (header.get("__metadata__") or {}).get("quantization_level")
+                if level not in (None, "None", "null", ""):
+                    int(level)
+                    return True
+            except (OSError, ValueError, TypeError, AttributeError):
+                continue
+        return False

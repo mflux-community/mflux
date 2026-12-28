@@ -212,6 +212,7 @@ mflux-generate-flux2 \
 ```
 
 - `--ssd-stream` stops with an error before reading weights when combined with a quantizing `-q/--quantize` bit width (`3`–`8`), with `-q none` (`off`/`0`) on a built-in model name, or with `--bake-lora` and a `--lora`. Stream a pre-quantized checkpoint without passing `-q`, or use `-q bf16` (`-q 16`) with a built-in model name to select the `mflux-community` bf16 repo. With `--ssd-stream`, the CLI keeps `--lora` as runtime layers unless `--bake-lora` is explicitly passed (in Python, pass `bake_lora=False`).
+- In the Python API, `Flux2Klein(ssd_stream=True)` and `Flux2KleinEdit(ssd_stream=True)` without `model_path` load the `mflux-community` bf16 repo instead of the upstream checkpoint, even when the upstream weights are already in your Hugging Face cache (triggering a separate download), because the upstream layer names do not match the streamed layout. Pass `model_path` to stream a local `mflux-save` folder or a specific `mflux-community` repo.
 - With `--small-text-encoder`, the small encoder stays resident and only the transformer streams.
 - `--compute-precision` is applied before wrapping, so streamed weights are cast to the layer's compute dtype as they load.
 - The denoising step is not compiled with `mx.compile` while streaming, and `save_model()` raises on a streamed model.

@@ -416,3 +416,118 @@ def test_a_flux3_edit_replay_resolves_to_the_same_canvas_and_crop(parse, sidecar
 def _flux3_edit_canvas(size, reference):
     references, box = Flux3ReferenceImages.prepare([PIL.Image.open(reference)])
     return Flux3ReferenceImages.resolve_canvas(references, box, *size)
+
+
+@pytest.mark.fast
+def test_ssd_stream_replay_skips_metadata_quantize_for_prequantized_weights(parse, sidecar, tmp_path):
+    from mflux.models.flux2.cli import flux2_edit_generate
+    from mflux.models.moss_image.cli import moss_image_generate
+    from mflux.models.qwen21.cli import qwen21_generate
+    from mflux.models.z_image.cli import z_image_turbo_generate
+
+    prior = sidecar(
+        model="black-forest-labs/FLUX.2-klein-4B",
+        weights_repo="mflux-community/flux2-klein-4b-mflux-q4",
+        quantize=4,
+        image_paths=None,
+    )
+    args = parse(flux2_generate, "--config-from-metadata", str(prior), "--ssd-stream")
+    assert args.model == args.model_path == "mflux-community/flux2-klein-4b-mflux-q4"
+    assert args.quantize is None
+    flux2_generate.Flux2Command.validate(args)
+
+    # Python ModelConfig.from_name("mflux-community/...-q4") sidecars record only model (no weights_repo/model_path).
+    direct_repo = sidecar(model="mflux-community/flux2-klein-4b-mflux-q4", quantize=4, image_paths=None)
+    direct_args = parse(flux2_generate, "--config-from-metadata", str(direct_repo), "--ssd-stream")
+    assert direct_args.model == direct_args.model_path == "mflux-community/flux2-klein-4b-mflux-q4"
+    assert direct_args.quantize is None
+    flux2_generate.Flux2Command.validate(direct_args)
+
+    # On-disk quantized mflux-save directory vs unquantized bf16 mflux-save directory.
+    q4_dir = tmp_path / "klein-4b-q4"
+    (q4_dir / "transformer").mkdir(parents=True)
+    (q4_dir / "transformer" / "model.safetensors.index.json").write_text(
+        json.dumps({"metadata": {"quantization_level": "4"}})
+    )
+    ref = tmp_path / "ref.png"
+    PIL.Image.new("RGB", (64, 64)).save(ref)
+    edit_prior = sidecar(
+        model="black-forest-labs/FLUX.2-klein-4B",
+        model_path=str(q4_dir),
+        quantize=4,
+        image_paths=[str(ref)],
+    )
+    edit_args = parse(flux2_edit_generate, "--config-from-metadata", str(edit_prior), "--ssd-stream")
+    assert edit_args.model == edit_args.model_path == str(q4_dir)
+    assert edit_args.quantize is None
+    flux2_edit_generate.Flux2EditCommand.validate(edit_args)
+
+    # Other --ssd-stream CLIs (z-image-turbo, qwen-2.1, moss-image) share the same replay behavior.
+    for cli_mod, model_name, repo in (
+        (z_image_turbo_generate, "Tongyi-MAI/Z-Image-Turbo", "mflux-community/z-image-turbo-mflux-q4"),
+        (qwen21_generate, "Qwen/Qwen-Image-2.1", "mflux-community/qwen-image-2.1-mflux-q4"),
+        (moss_image_generate, "OpenMOSS-Team/MOSS-Image-SFT", "mflux-community/moss-image-sft-mflux-q4"),
+    ):
+        other = sidecar(model=model_name, weights_repo=repo, quantize=4, image_paths=None)
+        other_args = parse(cli_mod, "--config-from-metadata", str(other), "--ssd-stream")
+        assert other_args.model == other_args.model_path == repo
+        assert other_args.quantize is None
+
+
+@pytest.mark.fast
+def test_ssd_stream_replay_still_rejects_explicit_quantize_and_non_prequantized_sources(parse, sidecar, tmp_path):
+    from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
+    from mflux.models.qwen21.cli import qwen21_generate
+
+    prequantized = sidecar(
+        model="black-forest-labs/FLUX.2-klein-4B",
+        weights_repo="mflux-community/flux2-klein-4b-mflux-q4",
+        quantize=4,
+        image_paths=None,
+    )
+    explicit_q = parse(flux2_generate, "--config-from-metadata", str(prequantized), "--ssd-stream", "-q", "4")
+    assert explicit_q.quantize == 4
+    with pytest.raises(ValueError, match="cannot be combined with -q/--quantize"):
+        flux2_generate.Flux2Command.validate(explicit_q)
+
+    # Upstream repo ID recorded in model_path (not in model_choices aliases) must NOT be treated as pre-quantized.
+    upstream_qwen = sidecar(model="Qwen/Qwen-Image-2.1", model_path="Qwen/Qwen-Image-2.1", quantize=4, image_paths=None)
+    upstream_qwen_args = parse(qwen21_generate, "--config-from-metadata", str(upstream_qwen), "--ssd-stream")
+    assert upstream_qwen_args.quantize == 4
+
+    # On-disk unquantized mflux-save directory (quantization_level="None") and -mflux-bf16-lora1 repos keep quantize=4.
+    bf16_dir = tmp_path / "klein-4b-bf16"
+    (bf16_dir / "transformer").mkdir(parents=True)
+    (bf16_dir / "transformer" / "model.safetensors.index.json").write_text(
+        json.dumps({"metadata": {"quantization_level": "None"}})
+    )
+    bf16_local = sidecar(
+        model="black-forest-labs/FLUX.2-klein-4B", model_path=str(bf16_dir), quantize=4, image_paths=None
+    )
+    bf16_local_args = parse(flux2_generate, "--config-from-metadata", str(bf16_local), "--ssd-stream")
+    assert bf16_local_args.quantize == 4
+    with pytest.raises(ValueError, match="cannot be combined with -q/--quantize"):
+        flux2_generate.Flux2Command.validate(bf16_local_args)
+
+    bf16_lora = sidecar(
+        model="black-forest-labs/FLUX.2-klein-4B",
+        model_path="mflux-community/flux2-klein-4b-mflux-bf16-lora1",
+        quantize=4,
+        image_paths=None,
+    )
+    bf16_lora_args = parse(flux2_generate, "--config-from-metadata", str(bf16_lora), "--ssd-stream")
+    assert bf16_lora_args.quantize == 4
+
+    # Unquantized sidecar (quantize: null) replayed with --model <builtin> --ssd-stream selects BF16, not UPSTREAM.
+    unquantized = sidecar(
+        model="black-forest-labs/FLUX.2-klein-4B",
+        weights_repo="mflux-community/flux2-klein-4b-mflux-bf16",
+        quantize=None,
+        image_paths=None,
+    )
+    replayed_bf16 = parse(
+        flux2_generate, "--config-from-metadata", str(unquantized), "--model", "flux2-klein-4b", "--ssd-stream"
+    )
+    assert replayed_bf16.quantize is None
+    assert PrequantizedResolution._cli_request == PrequantizedResolution.BF16
+    flux2_generate.Flux2Command.validate(replayed_bf16)
