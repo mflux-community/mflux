@@ -436,6 +436,15 @@ def test_ssd_stream_replay_skips_metadata_quantize_for_prequantized_weights(pars
     assert args.quantize is None
     flux2_generate.Flux2Command.validate(args)
 
+    # Built-in --model alongside a sidecar that recorded pre-quantized weights also skips restoring quantize.
+    builtin_override = parse(
+        flux2_generate, "--config-from-metadata", str(prior), "--ssd-stream", "--model", "flux2-klein-4b"
+    )
+    assert builtin_override.model == "flux2-klein-4b"
+    assert builtin_override.model_path is None
+    assert builtin_override.quantize is None
+    flux2_generate.Flux2Command.validate(builtin_override)
+
     # Python ModelConfig.from_name("mflux-community/...-q4") sidecars record only model (no weights_repo/model_path).
     direct_repo = sidecar(model="mflux-community/flux2-klein-4b-mflux-q4", quantize=4, image_paths=None)
     direct_args = parse(flux2_generate, "--config-from-metadata", str(direct_repo), "--ssd-stream")
@@ -517,6 +526,18 @@ def test_ssd_stream_replay_still_rejects_explicit_quantize_and_non_prequantized_
     )
     bf16_lora_args = parse(flux2_generate, "--config-from-metadata", str(bf16_lora), "--ssd-stream")
     assert bf16_lora_args.quantize == 4
+
+    # Uncached third-party repo whose name does not end in -qN is NOT treated as pre-quantized.
+    uncached_bf16 = sidecar(
+        model="black-forest-labs/FLUX.2-klein-4B",
+        model_path="someone/klein-4b-bf16",
+        quantize=4,
+        image_paths=None,
+    )
+    uncached_bf16_args = parse(flux2_generate, "--config-from-metadata", str(uncached_bf16), "--ssd-stream")
+    assert uncached_bf16_args.quantize == 4
+    with pytest.raises(ValueError, match="cannot be combined with -q/--quantize"):
+        flux2_generate.Flux2Command.validate(uncached_bf16_args)
 
     # Unquantized sidecar (quantize: null) replayed with --model <builtin> --ssd-stream selects BF16, not UPSTREAM.
     unquantized = sidecar(

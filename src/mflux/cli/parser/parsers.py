@@ -693,10 +693,19 @@ class CommandLineParser(argparse.ArgumentParser):
             if namespace.quantize is None:
                 restored_quantize = prior_gen_metadata.get("quantize", None)
                 replay_source = getattr(namespace, "model", None)
+                if replay_source in ui_defaults.model_choices() and self._option_was_provided("--model", "-m"):
+                    # Built-in --model alongside a sidecar: check whether the sidecar recorded pre-quantized weights.
+                    quantize_source = (
+                        prior_gen_metadata.get("model_path")
+                        or prior_gen_metadata.get("weights_repo")
+                        or prior_gen_metadata.get("model")
+                    )
+                else:
+                    quantize_source = replay_source
                 if (
                     getattr(namespace, "ssd_stream", False)
                     and restored_quantize is not None
-                    and self._is_prequantized_weights_source(replay_source)
+                    and self._is_prequantized_weights_source(quantize_source)
                 ):
                     # Replaying pre-quantized weights with --ssd-stream: the weights already carry their bit width,
                     # so restoring quantize from metadata would make SSDStream.validate reject it as -q.
@@ -966,8 +975,6 @@ class CommandLineParser(argparse.ArgumentParser):
 
         if source in {config.model_name for config in AVAILABLE_MODELS.values()}:
             return False
-        if re.search(r"-mflux-(?:bf16|fp8)(?:-lora\d+)?$", source, re.IGNORECASE):
-            return False
         from mflux.models.common.weights.saving.saved_model_info import SaveTarget, UpstreamLocator
 
         root = Path(source).expanduser()
@@ -983,7 +990,7 @@ class CommandLineParser(argparse.ArgumentParser):
             shards = [*root.glob("*.safetensors"), *root.glob("*/*.safetensors")]
             if shards:
                 return CommandLineParser._shard_has_quantization(shards)
-        return True
+        return bool(re.search(r"-q\d+$", source.rstrip("/"), re.IGNORECASE))
 
     @staticmethod
     def _shard_has_quantization(shards: list[Path]) -> bool:
