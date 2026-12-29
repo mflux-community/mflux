@@ -25,7 +25,7 @@ class LoggingUtil:
             level=logging.DEBUG if verbose else logging.INFO,
             handlers=[handler],
         )
-        logging.getLogger("httpx").setLevel(logging.INFO if verbose else logging.WARNING)
+        logging.getLogger("httpx2").setLevel(logging.INFO if verbose else logging.WARNING)
 
     @staticmethod
     def _stderr_is_terminal() -> bool:

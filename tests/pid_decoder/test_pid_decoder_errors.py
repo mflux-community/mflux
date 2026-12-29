@@ -3,6 +3,7 @@ import inspect
 import mlx.core as mx
 import pytest
 from huggingface_hub.errors import GatedRepoError, RepositoryNotFoundError
+from huggingface_hub.utils import httpx
 from mlx.utils import tree_flatten
 
 from mflux.models.common.pid_decoder import pid_decoder as pid_decoder_module
@@ -151,7 +152,6 @@ def test_assert_full_weight_coverage_raises_on_missing_param():
 
 
 def _http_error(cls, status_code: int, url: str = "https://huggingface.co/x"):
-    httpx = pytest.importorskip("httpx")
     response = httpx.Response(status_code, request=httpx.Request("GET", url))
     return cls("boom", response=response)
 
