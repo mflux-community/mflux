@@ -48,6 +48,25 @@ class _Flux1Transformer(nn.Module):
         self.single_transformer_blocks = [_Flux1Block()]
 
 
+class _Flux1DoubleAttn(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.to_k = nn.Linear(4, 6, bias=False)
+        self.to_k.weight = mx.zeros((6, 4))
+
+
+class _Flux1DoubleBlock(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.attn = _Flux1DoubleAttn()
+
+
+class _Flux1DoubleTransformer(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.transformer_blocks = [_Flux1DoubleBlock()]
+
+
 @pytest.mark.fast
 def test_flux2_klein_lokr_safetensors_apply_layers(tmp_path):
     lora_path = tmp_path / "klein_lycoris_lokr.safetensors"
@@ -144,3 +163,28 @@ def test_flux1_lycoris_lokr_safetensors_apply_layers(tmp_path):
     )
 
     assert isinstance(transformer.single_transformer_blocks[0].attn.to_q, LoKrLinear)
+
+
+@pytest.mark.fast
+def test_flux1_lycoris_lokr_to_k_magnitude_is_not_split_like_the_fused_qkv(tmp_path):
+    # The fused qkv target also lists to_k's names; it must not cut to_k's own magnitude into thirds.
+    lora_path = tmp_path / "flux1_lycoris_lokr_to_k.safetensors"
+    mx.save_safetensors(
+        str(lora_path),
+        {
+            "lycoris_transformer_blocks_0_attn_to_k.lokr_w1": mx.ones((1, 1)),
+            "lycoris_transformer_blocks_0_attn_to_k.lokr_w2": mx.ones((6, 4)),
+            "lycoris_transformer_blocks_0_attn_to_k.dora_scale": mx.ones((6, 1)),
+        },
+    )
+
+    transformer = _Flux1DoubleTransformer()
+    LoRALoader._apply_single_lora(
+        transformer,
+        str(lora_path),
+        scale=1.0,
+        lora_mapping=FluxLoRAMapping.get_mapping(),
+        role=None,
+    )
+
+    assert isinstance(transformer.transformer_blocks[0].attn.to_k, LoKrLinear)
