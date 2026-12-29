@@ -6,6 +6,18 @@ import pytest
 
 from mflux.cli.parser.parsers import CommandLineParser
 from mflux.models.common.weights.saving.saved_model_info import SavedModelInfo, SaveTarget
+from mflux.models.flux.cli import (
+    flux_generate,
+    flux_generate_controlnet,
+    flux_generate_depth,
+    flux_generate_fill,
+    flux_generate_in_context_catvton,
+    flux_generate_in_context_dev,
+    flux_generate_in_context_edit,
+    flux_generate_kontext,
+    flux_generate_redux,
+    flux_upscale,
+)
 from mflux.models.flux2.cli import flux2_generate
 from mflux.models.z_image.cli import z_image_turbo_generate
 
@@ -197,6 +209,74 @@ def test_no_hint_with_base_model_and_no_model(models_dir, caplog):
     _finished_save(models_dir / f"{SaveTarget.base_name('flux2-klein-4b', None)}-mflux-q8")
     caplog.set_level(logging.INFO, logger=PARSER_LOGGER)
     _parse(flux2_generate.build_parser(), ["mflux-generate-flux2", "--base-model", "flux2-klein-base-9b", "-q", "8", "--prompt", "p"])  # fmt: off
+    assert not _hinted(caplog)
+
+
+@pytest.mark.fast
+def test_no_hint_when_base_model_names_another_model(models_dir, caplog):
+    # The built-in --model wins, so this runs the 4B. With the 4B folder as --model, --base-model would pick the 9B config.
+    _finished_save(models_dir / f"{SaveTarget.base_name('flux2-klein-4b', None)}-mflux-q8")
+    caplog.set_level(logging.INFO, logger=PARSER_LOGGER)
+    _parse(flux2_generate.build_parser(), ["mflux-generate-flux2", "--model", "flux2-klein-4b", "--base-model", "flux2-klein-base-9b", "-q", "8", "--prompt", "p"])  # fmt: off
+    assert not _hinted(caplog)
+
+
+@pytest.mark.fast
+def test_hint_when_base_model_names_the_same_model(models_dir, caplog):
+    saved = _finished_save(models_dir / f"{SaveTarget.base_name('flux2-klein-4b', None)}-mflux-q8")
+    caplog.set_level(logging.INFO, logger=PARSER_LOGGER)
+    _parse(flux2_generate.build_parser(), ["mflux-generate-flux2", "--model", "flux2-klein-4b", "--base-model", "flux2-klein-4b", "-q", "8", "--prompt", "p"])  # fmt: off
+    assert f"Found a saved copy at {saved.resolve()}. Pass --model {saved.resolve()} to load it." in caplog.messages
+
+
+@pytest.mark.fast
+def test_hint_on_plain_flux1_generate(models_dir, caplog):
+    saved = _finished_save(models_dir / "FLUX.1-dev-mflux-q8")
+    caplog.set_level(logging.INFO, logger=PARSER_LOGGER)
+    _parse(flux_generate.build_parser(), ["mflux-generate", "--model", "dev", "-q", "8", "--prompt", "p"])
+    assert f"Found a saved copy at {saved.resolve()}. Pass --model {saved.resolve()} to load it." in caplog.messages
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    ("module", "argv"),
+    [
+        (flux_generate_kontext, ["mflux-generate-kontext", "--prompt", "p", "--image-path", "in.png"]),
+        (flux_generate_depth, ["mflux-generate-depth", "--prompt", "p", "--image-path", "in.png"]),
+        (
+            flux_generate_fill,
+            ["mflux-generate-fill", "--prompt", "p", "--image-path", "in.png", "--masked-image-path", "mask.png"],
+        ),
+        (flux_generate_redux, ["mflux-generate-redux", "--prompt", "p", "--redux-image-paths", "in.png"]),
+        (flux_generate_in_context_dev, ["mflux-generate-in-context", "--prompt", "p", "--reference-image", "in.png"]),
+        (
+            flux_generate_in_context_edit,
+            ["mflux-generate-in-context-edit", "--prompt", "p", "--reference-image", "in.png"],
+        ),
+        (
+            flux_generate_in_context_catvton,
+            [
+                "mflux-generate-in-context-catvton",
+                "--person-image",
+                "a.png",
+                "--person-mask",
+                "m.png",
+                "--garment-image",
+                "g.png",
+            ],
+        ),
+        (flux_generate_controlnet, ["mflux-generate-controlnet", "--prompt", "p", "--controlnet-image-path", "in.png"]),
+        (flux_upscale, ["mflux-upscale-controlnet", "--prompt", "p", "--controlnet-image-path", "in.png"]),
+    ],
+)
+def test_no_hint_on_commands_that_load_their_own_model(models_dir, caplog, module, argv):
+    # These commands load Kontext, Fill, Depth and so on whatever built-in --model names,
+    # so the plain dev save is not their model.
+    _finished_save(models_dir / "FLUX.1-dev-mflux-q8")
+    caplog.set_level(logging.INFO, logger=PARSER_LOGGER)
+    args = _parse(module.build_parser(), [*argv, "--model", "dev", "-q", "8"])
+    assert args.quantize == 8
+    assert args.model_path is None
     assert not _hinted(caplog)
 
 

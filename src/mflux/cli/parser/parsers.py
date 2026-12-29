@@ -151,6 +151,7 @@ class CommandLineParser(argparse.ArgumentParser):
         self.require_image_paths = False
         self.require_redux_image_paths = False
         self.default_model = None
+        self.saved_copy_hint = False
         self.quantize_from_cli = False
         self.loads_model = False
         self.add_argument("--verbose", "-v", action="store_true", default=False, help="Enable verbose (debug-level) logging.")
@@ -216,14 +217,17 @@ class CommandLineParser(argparse.ArgumentParser):
             help="Tile overlap fraction in [0.05, 0.75]. Default: 0.25.",
         )
 
-    def add_model_arguments(self, path_type: t.Literal["load", "save"] = "load", require_model_arg: bool = True, default_model: str | None = None) -> None:
+    def add_model_arguments(self, path_type: t.Literal["load", "save"] = "load", require_model_arg: bool = True, default_model: str | None = None, saved_copy_hint: bool = True) -> None:
         # `default_model` is the model this CLI runs when --model is omitted. It is only
         # read to resolve defaults that depend on the model (--steps); it is deliberately
         # NOT written to namespace.model, which stays None so the metadata-config restore
         # and the model_path computation below keep their "user named nothing" signal.
+        # `saved_copy_hint=False` is for commands that load their own model whatever built-in
+        # name --model gives (Kontext, Fill, Depth...): a saved copy of that name is not their model.
         self.require_model_arg = require_model_arg
         self.default_model = default_model
         self.loads_model = path_type == "load"
+        self.saved_copy_hint = self.loads_model and saved_copy_hint
         self.add_argument("--model", "-m", type=str, required=require_model_arg, action=ModelSpecAction, help=f"The model to use: a built-in model name ({', '.join(ui_defaults.canonical_model_choices())}) or any of its aliases, a HuggingFace repo org/model, or a local path.")
         if path_type == "save":
             # Not required here: mflux-save picks a folder in $MFLUX_MODELS_DIR when --path is missing.
@@ -942,7 +946,7 @@ class CommandLineParser(argparse.ArgumentParser):
 
             namespace.quantize = PrequantizedResolution.from_cli(namespace.quantize)
 
-        if self.loads_model and not has_training_args:
+        if self.saved_copy_hint and not has_training_args:
             self._hint_saved_copy(namespace)
 
         return namespace
@@ -952,7 +956,8 @@ class CommandLineParser(argparse.ArgumentParser):
         # to its default folder. Say so; the load itself does not change.
         # --base-model without --model can pick another entry than the default model, so no hint then.
         model = getattr(namespace, "model", None)
-        if model is None and getattr(namespace, "base_model", None) is not None:
+        base_model = getattr(namespace, "base_model", None)
+        if model is None and base_model is not None:
             return
         name = model or self.default_model
         if name is None or getattr(namespace, "model_path", None) is not None or not isinstance(namespace.quantize, int):
@@ -960,6 +965,11 @@ class CommandLineParser(argparse.ArgumentParser):
         from mflux.models.common.weights.saving.saved_model_info import SaveTarget
 
         key = ConfigResolution.resolve_key(name)
+        # A built-in --model wins over --base-model, but with the folder as --model the base
+        # model picks the config. When the two name different entries, the hint would load
+        # the saved weights into the wrong config.
+        if base_model is not None and ConfigResolution.resolve_key(base_model) != key:
+            return
         saved = SaveTarget.existing_default(key, namespace.quantize) if key is not None else None
         if saved is not None:
             logger.info(f"Found a saved copy at {saved}. Pass --model {shlex.quote(str(saved))} to load it.")

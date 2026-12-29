@@ -138,6 +138,12 @@ mflux-save --model z-image-turbo --quantize 8 --hf-symlink me
 
 The name is `<repo name>-mflux-<q3|q4|q5|q6|q8|bf16|fp8>`, with the repo name in its own case. `bf16` and `fp8` mark a save without `--quantize`. A save with LoRAs adds `-lora01`, `-lora02` and so on. If the folder exists, the command stops before it loads weights. `--path` always wins over `MFLUX_MODELS_DIR`. The folder in `MFLUX_MODELS_DIR` must exist.
 
+When a command gets a built-in model name with `-q N` and the folder that `mflux-save` writes for that model and level is there, it prints the folder and the `--model` to pass. Commands that load their own model whatever `--model` names, such as `mflux-generate-kontext`, do not. Pass the folder as `--model` to load the saved copy instead of downloading. The saved copy keeps its quantization, so `-q` is not needed:
+
+```sh
+mflux-generate-z-image-turbo --model /Volumes/T7/mflux-models/Z-Image-Turbo-mflux-q8 --prompt "A puffin standing on a cliff"
+```
+
 #### mflux_model.json
 
 Each `mflux-save` writes `mflux_model.json` in the root of the saved folder. The file records what the folder holds. mflux does not read it when it loads the model. The sizes and the date below are example values.
