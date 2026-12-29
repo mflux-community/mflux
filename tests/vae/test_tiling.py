@@ -2,6 +2,7 @@ import mlx.core as mx
 import pytest
 
 from mflux.models.common.vae.tiling_config import TilingConfig
+from mflux.models.common.vae.vae_tiler import VAETiler
 from mflux.models.common.vae.vae_util import VAEUtil
 
 
@@ -19,6 +20,23 @@ def get_vae_models():
         ("Qwen", QwenVAE),
         ("Z-Image", ZImageVAE),
     ]
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize("dtype", [mx.bfloat16, mx.float16, mx.float32])
+def test_tiled_encoding_preserves_encoder_dtype(dtype):
+    image = mx.arange(16 * 24, dtype=mx.float32).reshape(1, 1, 16, 24)
+
+    def encode(tile: mx.array) -> mx.array:
+        return tile[..., ::2, ::2].astype(dtype)
+
+    tiled = VAETiler.encode_image_tiled(
+        image=image, encode_fn=encode, latent_channels=1, tile_size=(16, 16), tile_overlap=(8, 8), spatial_scale=2
+    )
+    expected = encode(image[:, :, None])
+    assert tiled.dtype == expected.dtype
+    assert tiled.shape == expected.shape
+    assert mx.allclose(tiled, expected).item()
 
 
 @pytest.mark.slow
