@@ -5,7 +5,7 @@ Ming-Image Design generates **RGBA** images from text prompts for posters, cards
 | Checkpoint | `--model` names |
 |---|---|
 | [0.1 Design](https://huggingface.co/inclusionAI/Ming-Image-0.1-Design) (default) | `ming-image-design`, `ming-image`, `ming-design`, `ming` |
-| [0.2 Design](https://huggingface.co/inclusionAI/Ming-Image-0.2-Design) | `ming-image-0.2-design`, `ming-image-0.2`, `ming-0.2` |
+| [0.2 Design](https://huggingface.co/inclusionAI/Ming-Image-0.2-Design) | `ming-image-0.2-design`, `ming-image-0.2`, `ming-image-0-2`, `ming-0.2` |
 
 Both versions use the same architecture. Version 0.2 updates the DiT, connector and projection heads.
 

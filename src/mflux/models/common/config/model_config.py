@@ -976,7 +976,7 @@ AVAILABLE_MODELS = {
     ),
     "ming-image-0.2-design": ModelConfig(
         priority=47,
-        aliases=["ming-image-0.2-design", "ming-image-0.2", "ming-0.2"],
+        aliases=["ming-image-0.2-design", "ming-image-0.2", "ming-image-0-2", "ming-0.2"],
         model_name="inclusionAI/Ming-Image-0.2-Design",
         base_model=None,
         controlnet_model=None,

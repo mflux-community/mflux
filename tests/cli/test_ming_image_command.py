@@ -60,7 +60,7 @@ def test_original_names_and_default_keep_01(run_ming, name):
     assert model.generate_calls[0]["num_inference_steps"] == 12
 
 
-@pytest.mark.parametrize("name", [DESIGN_02, "ming-image-0.2", "ming-0.2", REPO_02])
+@pytest.mark.parametrize("name", [DESIGN_02, "ming-image-0.2", "ming-image-0-2", "ming-0.2", REPO_02])
 def test_select_02_with_independent_text_encoder_precision(run_ming, name):
     model = run_ming("--model", name, "-q", "8", "--text-encoder-quantize", "4")
     assert ConfigResolution.resolve_key(name) == DESIGN_02
@@ -76,6 +76,9 @@ def test_select_02_with_independent_text_encoder_precision(run_ming, name):
     ("path", "args", "key"),
     [
         ("/models/Ming-Image-0.2-Design-mflux-q8", [], DESIGN_02),
+        ("/models/ming-image-0-2-design-q8", [], DESIGN_02),
+        ("mflux-community/ming-image-0-2-mflux-q8", [], DESIGN_02),
+        ("mflux-community/ming-image-0-1-mflux-q8", [], ORIGINAL),
         ("/models/custom", ["--base-model", "ming-0.2"], DESIGN_02),
         ("/models/custom", [], ORIGINAL),
     ],
