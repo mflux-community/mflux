@@ -243,4 +243,55 @@ class QwenLoRAMapping(LoRAMapping):
                     "lora_unet_transformer_blocks_{block}_txt_mlp_net_2.alpha",
                 ],
             ),
+            LoRATarget(
+                model_path="img_in",
+                possible_up_patterns=[
+                    "img_in.lora_up.weight",
+                    "diffusion_model.img_in.lora_B.weight",
+                    "img_in.lora_B.weight",
+                ],
+                possible_down_patterns=[
+                    "img_in.lora_down.weight",
+                    "diffusion_model.img_in.lora_A.weight",
+                    "img_in.lora_A.weight",
+                ],
+                possible_alpha_patterns=[
+                    "img_in.alpha",
+                    "diffusion_model.img_in.alpha",
+                ],
+            ),
+            LoRATarget(
+                model_path="txt_in",
+                possible_up_patterns=[
+                    "txt_in.lora_up.weight",
+                    "diffusion_model.txt_in.lora_B.weight",
+                    "txt_in.lora_B.weight",
+                ],
+                possible_down_patterns=[
+                    "txt_in.lora_down.weight",
+                    "diffusion_model.txt_in.lora_A.weight",
+                    "txt_in.lora_A.weight",
+                ],
+                possible_alpha_patterns=[
+                    "txt_in.alpha",
+                    "diffusion_model.txt_in.alpha",
+                ],
+            ),
+            LoRATarget(
+                model_path="norm_out.linear",
+                possible_up_patterns=[
+                    "norm_out.linear.lora_up.weight",
+                    "diffusion_model.norm_out.linear.lora_B.weight",
+                    "norm_out.linear.lora_B.weight",
+                ],
+                possible_down_patterns=[
+                    "norm_out.linear.lora_down.weight",
+                    "diffusion_model.norm_out.linear.lora_A.weight",
+                    "norm_out.linear.lora_A.weight",
+                ],
+                possible_alpha_patterns=[
+                    "norm_out.linear.alpha",
+                    "diffusion_model.norm_out.linear.alpha",
+                ],
+            ),
         ]
