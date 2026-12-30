@@ -326,7 +326,7 @@ class ModelChecker:
             from mflux.models.krea2.weights.krea2_weight_definition import Krea2WeightDefinition
 
             return Krea2WeightDefinition
-        if key == "ming-image-design":
+        if key in {"ming-image-design", "ming-image-0.2-design"}:
             from mflux.models.ming_image.weights.ming_image_weight_definition import MingImageWeightDefinition
 
             return MingImageWeightDefinition

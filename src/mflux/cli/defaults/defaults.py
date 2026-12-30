@@ -59,6 +59,7 @@ MODEL_INFERENCE_STEPS = {
     "krea-dev": 25,
     "lens-turbo": 4,
     "ming-image-design": 12,
+    "ming-image-0.2-design": 12,
     "moss-image-base": 50,
     "moss-image-sft": 50,
     "qwen-image": 20,
