@@ -130,6 +130,7 @@ def expected_init_kwargs(lora_file):
         "compute_precision": mx.float16,
         "small_text_encoder": True,
         "small_decoder": True,
+        "ssd_stream": False,
         "lora_paths": [str(lora_file)],
         "lora_scales": [0.5],
         "bake_lora": False,
@@ -171,6 +172,7 @@ def test_main_runs_the_default_flags(monkeypatch, tmp_path, ref_png):
         "compute_precision": None,
         "small_text_encoder": False,
         "small_decoder": False,
+        "ssd_stream": False,
     }
     assert model.generate_calls == [
         {
@@ -186,6 +188,13 @@ def test_main_runs_the_default_flags(monkeypatch, tmp_path, ref_png):
     ]
     assert model.images[0].saves == [(str(tmp_path / "o.png"), False)]
     assert model.vae.decode_mode == "legacy"
+
+
+@pytest.mark.fast
+def test_main_forwards_ssd_stream(monkeypatch, tmp_path, ref_png):
+    argv = ["--prompt", "x", "--image-paths", str(ref_png), "--ssd-stream", "--output", str(tmp_path / "o.png")]
+    model = run_main(monkeypatch, argv)
+    assert model.init_kwargs["ssd_stream"] is True
 
 
 @pytest.mark.fast

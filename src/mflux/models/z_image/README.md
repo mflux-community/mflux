@@ -257,7 +257,7 @@ mflux-generate-z-image-turbo \
 
 - `--ssd-stream` stops with an error, before it reads any weight, in these cases, because each one would otherwise give a wrong image without a message:
   - with `-q`: the streamer installs the saved weights over the layers, and layers that `-q` has quantized need packed weights. To stream a quantized model, use one that is already quantized and do not add `-q`. Streaming a quantized model has not been run.
-  - with `--bake-lora` and a `--lora`: the streamer would install the saved weights over the baked ones and drop the LoRA. Z-Image bakes by default, so pass `--no-bake-lora` with a LoRA. A LoRA run this way stays in memory; it has not been run.
+  - with `--bake-lora` and a `--lora`: the streamer would install the saved weights over the baked ones and drop the LoRA. With `--ssd-stream`, the CLI keeps `--lora` as runtime layers unless `--bake-lora` is explicitly passed (in Python, pass `bake_lora=False`). A LoRA run this way stays in memory; it has not been run.
   - with `--compute-precision`: the cast is applied to the layers at load, and the streamer then installs the saved weights uncast.
 - A model that was loaded with `ssd_stream=True` cannot be saved: `save_model` raises an error, because the idle layers are placeholders.
 - With `--small-text-encoder` the student encoder is loaded as usual and is not streamed; the transformer is.

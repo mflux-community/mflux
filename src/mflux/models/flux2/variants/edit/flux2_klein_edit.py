@@ -26,6 +26,7 @@ class Flux2KleinEdit(nn.Module):
     text_encoder: Qwen3TextEncoder | Flux2SmallTextEncoder | Flux2PrunedTextEncoder | None
     small_text_encoder: bool = False
     small_decoder: bool = False
+    ssd_stream: bool = False
 
     def __init__(
         self,
@@ -38,6 +39,7 @@ class Flux2KleinEdit(nn.Module):
         compute_precision: mx.Dtype | None = None,
         small_text_encoder: bool = False,
         small_decoder: bool = False,
+        ssd_stream: bool = False,
     ):
         super().__init__()
         Flux2Initializer.init(
@@ -51,6 +53,7 @@ class Flux2KleinEdit(nn.Module):
             compute_precision=compute_precision,
             small_text_encoder=small_text_encoder,
             small_decoder=small_decoder,
+            ssd_stream=ssd_stream,
         )
 
     def generate_image(
@@ -121,7 +124,8 @@ class Flux2KleinEdit(nn.Module):
         # 4. Denoising loop
         ctx = self.callbacks.start(seed=seed, prompt=prompt, config=config)
         ctx.before_loop(latents)
-        predict = self._predict(self.transformer)
+        # A compiled trace would not see the weights the streamer installs and removes around each block.
+        predict = self._predict(self.transformer, compile_predict=not self.ssd_stream)
         cached_predict = self._cached_predict(self.transformer) if cache_enabled else None
         for step_idx, t in enumerate(config.time_steps):
             try:
@@ -274,7 +278,7 @@ class Flux2KleinEdit(nn.Module):
             )
         return prompt_embeds, text_ids, negative_prompt_embeds, negative_text_ids
 
-    def _predict(self, transformer):
+    def _predict(self, transformer, compile_predict: bool = True):
         def predict(
             latents: mx.array,
             image_latents: mx.array,
@@ -316,7 +320,7 @@ class Flux2KleinEdit(nn.Module):
                 noise = negative_noise + guidance * (noise - negative_noise)
             return noise
 
-        if AppleSiliconUtil.is_m1_or_m2() or self.model_config.supports_kv_cache:
+        if not compile_predict or AppleSiliconUtil.is_m1_or_m2() or self.model_config.supports_kv_cache:
             return predict
         return mx.compile(predict)
 
