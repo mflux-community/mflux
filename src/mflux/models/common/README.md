@@ -347,7 +347,7 @@ For multi-LoRA, pass multiple paths and scales. For library usage, set `LORA_LIB
 
 A LoRA's strength is `lora_alpha / rank`. mflux reads `lora_alpha` from per-layer `.alpha` tensors (kohya, ComfyUI) or, for files saved by diffusers or PEFT, from the `lora_adapter_metadata` the file carries, including per-layer `alpha_pattern` values and rsLoRA (`lora_alpha / sqrt(rank)`). A file with neither loads at `lora_alpha = rank`, a strength of 1.
 
-DoRA adapters saved with `lora_A` / `lora_B` matrices (the PEFT layout, with `lora_magnitude_vector` or `dora_scale`) are not supported for any model. mflux stops with an error instead of loading them without their magnitude. LoKr files with `dora_scale` still load (see below).
+DoRA adapters with a `dora_scale` next to their `lora_A` / `lora_B` (or `lora_down` / `lora_up`) matrices, as ComfyUI, LyCORIS and ai-toolkit save them, load for every model (MOSS-Image's `--stream-lora` stops with an error on one): the weight becomes `m * (W + ΔW) / ‖W + ΔW‖` per output row (Liu et al. 2024, the formula ai-toolkit trains with), and a scale `s` moves the base `s` of the way there. ComfyUI divides by `‖W‖` instead, so its output with the same file differs slightly. With `--no-bake-lora` a DoRA is slow, about twice the time per image in one test on Ideogram 4.6, because every layer rebuilds its weight on each forward. PEFT's layout (`lora_magnitude_vector`) is not supported; mflux stops with an error instead of loading it without its magnitude. LoKr files with `dora_scale` load too (see below).
 
 ### LyCORIS LoKr (FLUX.1 and FLUX.2)
 

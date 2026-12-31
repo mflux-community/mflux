@@ -103,6 +103,15 @@ class LoRALoader:
                 raise ValueError(f"DoRA with LoRA matrices is not supported: {key}")
 
     @staticmethod
+    def reject_peft_dora(weights: dict) -> None:
+        # DoRA in the LyCORIS/ComfyUI spelling (a .dora_scale next to the LoRA matrices) is
+        # applied. PEFT's lora_magnitude_vector is not mapped by any model yet, and dropping it
+        # would load the adapter without its magnitudes.
+        for key in weights:
+            if "lora_magnitude_vector" in key.split("."):
+                raise ValueError(f"DoRA in the PEFT layout (lora_magnitude_vector) is not supported: {key}")
+
+    @staticmethod
     def _apply_single_lora(
         transformer: nn.Module,
         lora_file: str,
@@ -126,7 +135,7 @@ class LoRALoader:
         except (FileNotFoundError, ValueError, RuntimeError) as e:
             raise ValueError(f"Failed to load LoRA file {lora_file}: {e}") from e
 
-        LoRALoader.reject_dora(weights)
+        LoRALoader.reject_peft_dora(weights)
 
         # Build pattern mappings from LoRATargets
         pattern_mappings = LoRALoader._build_pattern_mappings(lora_mapping)
@@ -157,6 +166,20 @@ class LoRALoader:
         # Report results
         total_keys = len(weights)
         unmatched_keys = set(weights.keys()) - matched_keys
+
+        # A magnitude left behind while its layer's matrices loaded would apply that layer as a
+        # plain LoRA, which is not the adapter. Layers this model lacks altogether stay a warning.
+        lost_magnitudes = sorted(
+            key
+            for key in unmatched_keys
+            if key.endswith(".dora_scale")
+            and any(matched.startswith(key.removesuffix("dora_scale")) for matched in matched_keys)
+        )
+        if lost_magnitudes:
+            raise ValueError(
+                f"{len(lost_magnitudes)} DoRA magnitudes in {Path(lora_file).name} match no layer of this "
+                f"model (first: {lost_magnitudes[0]}); loading without them would change the adapter."
+            )
 
         if applied_count:
             print(f"   ✅ Applied to {applied_count} layers ({len(matched_keys)}/{total_keys} keys matched)")
@@ -202,6 +225,22 @@ class LoRALoader:
                     transform=target.up_transform,
                 )
                 for pattern in target.possible_up_patterns
+            )
+
+            # DoRA magnitudes sit next to lora_B and share its output rows, so a fused
+            # target splits them with lora_B's transform. The explicit patterns are added
+            # with the LoKr ones below and take the same transform.
+            explicit = set(target.possible_dora_scale_patterns)
+            mappings.extend(
+                PatternMatch(
+                    source_pattern=dora_pattern,
+                    target_path=target.model_path,
+                    matrix_name="dora_scale",
+                    transpose=False,
+                    transform=LoRALoader._magnitude_transform(target.up_transform),
+                )
+                for dora_pattern in LoRALoader._dora_patterns_beside(target.possible_up_patterns)
+                if dora_pattern not in explicit
             )
 
             # Add down weight patterns (lora_A)
@@ -255,12 +294,43 @@ class LoRALoader:
                     target_path=target.model_path,
                     matrix_name="dora_scale",
                     transpose=False,
-                    transform=None,
+                    transform=LoRALoader._magnitude_transform(target.up_transform),
                 )
                 for pattern in target.possible_dora_scale_patterns
             )
 
         return mappings
+
+    @staticmethod
+    def _magnitude_transform(
+        up_transform: Callable[[mx.array], mx.array] | None,
+    ) -> Callable[[mx.array], mx.array]:
+        # A magnitude is stored as (out, 1) or (out,); as a column it splits like lora_B's rows.
+        def transform(magnitude: mx.array) -> mx.array:
+            column = magnitude.reshape((-1, 1)) if magnitude.ndim == 1 else magnitude
+            return column if up_transform is None else up_transform(column)
+
+        return transform
+
+    @staticmethod
+    def _dora_patterns_beside(up_patterns: list[str]) -> list[str]:
+        patterns: list[str] = []
+        for pattern in up_patterns:
+            for suffix in (
+                ".lora_B.default.weight",
+                ".lora_up.default.weight",
+                ".lora_B.weight",
+                ".lora_up.weight",
+                ".lora.up.weight",
+                ".lora_B",
+                ".lora_up",
+            ):
+                if pattern.endswith(suffix):
+                    dora_pattern = f"{pattern[: -len(suffix)]}.dora_scale"
+                    if dora_pattern not in patterns:
+                        patterns.append(dora_pattern)
+                    break
+        return patterns
 
     @staticmethod
     def _lokr_factor_pattern_matches(
@@ -512,6 +582,20 @@ class LoRALoader:
         # Values are already transformed and transposed
         lora_A = lora_data["lora_A"]
         lora_B = lora_data["lora_B"]
+        dora_scale = lora_data.get("dora_scale")
+        if dora_scale is not None:
+            if role == "train":
+                raise ValueError(f"Resuming training from a DoRA adapter is not supported ({target_path})")
+            # One magnitude per output row, stored as (out, 1) or (out,). A (1, in) magnitude is
+            # per input column, which this layer does not apply; on a square layer its size alone
+            # would pass for the per-row one.
+            rows = dora_scale.shape[0] if dora_scale.ndim in (1, 2) else -1
+            if rows != lora_B.shape[1] or dora_scale.size != rows:
+                print(
+                    f"❌ DoRA magnitude at {target_path} has shape {tuple(dora_scale.shape)}; "
+                    f"expected one value per output row ({lora_B.shape[1]}, 1)"
+                )
+                return False
 
         # Handle alpha scaling
         alpha_scale = 1.0
@@ -543,6 +627,7 @@ class LoRALoader:
                 lora_layer._mflux_lora_role = role
                 lora_layer.lora_A = lora_A
                 lora_layer.lora_B = lora_B
+                lora_layer.dora_scale = dora_scale
                 if fold_alpha:
                     lora_layer.lora_B = lora_layer.lora_B * alpha_scale
                 fused_layer = FusedLoRALinear(base_linear=current_module.linear, loras=[current_module, lora_layer])
@@ -555,6 +640,7 @@ class LoRALoader:
                 lora_layer._mflux_lora_role = role
                 lora_layer.lora_A = lora_A
                 lora_layer.lora_B = lora_B
+                lora_layer.dora_scale = dora_scale
                 if fold_alpha:
                     lora_layer.lora_B = lora_layer.lora_B * alpha_scale
                 fused_layer = FusedLoRALinear(
@@ -567,6 +653,7 @@ class LoRALoader:
                 lora_layer._mflux_lora_role = role
                 lora_layer.lora_A = lora_A
                 lora_layer.lora_B = lora_B
+                lora_layer.dora_scale = dora_scale
                 if fold_alpha:
                     lora_layer.lora_B = lora_layer.lora_B * alpha_scale
                 replacement_layer = lora_layer
