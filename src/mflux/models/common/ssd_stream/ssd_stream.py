@@ -192,36 +192,38 @@ class SSDStream:
         if not modules:
             return
         chosen = Streamer._prefix_in(weight_map, prefix)
-        block_prefix = f"{chosen}0."
-        saved_suffixes = [key[len(block_prefix) :] for key in weight_map if key.startswith(block_prefix)]
-        if not saved_suffixes:
-            raise ValueError(
-                f"--ssd-stream found no saved layer starting with {block_prefix!r} in {component_dir}. "
-                "Use an `mflux-save` folder or a `mflux-community` repo whose saved layer names match the model."
+        # Every block: the streamer skips a missing weight without a message. Blocks can differ (a LoRA on some of them).
+        for index, module in enumerate(modules):
+            block_prefix = f"{chosen}{index}."
+            saved_suffixes = [key[len(block_prefix) :] for key in weight_map if key.startswith(block_prefix)]
+            if not saved_suffixes:
+                raise ValueError(
+                    f"--ssd-stream found no saved layer starting with {block_prefix!r} in {component_dir}. "
+                    "Use an `mflux-save` folder or a `mflux-community` repo whose saved layer names match the model."
+                )
+            module_names = {name for name, _ in tree_flatten(module.parameters())}
+            mapped_names: set[str] = set()
+            unmatched_saved: list[str] = []
+            for suffix in saved_suffixes:
+                mapped = SSDStream._resolve_module_key(suffix, module_names)
+                if mapped is None:
+                    unmatched_saved.append(suffix)
+                else:
+                    mapped_names.add(mapped)
+            missing_base = sorted(
+                name for name in module_names - mapped_names if not SSDStream._is_runtime_only_param(name)
             )
-        module_names = {name for name, _ in tree_flatten(modules[0].parameters())}
-        mapped_names: set[str] = set()
-        unmatched_saved: list[str] = []
-        for suffix in saved_suffixes:
-            mapped = SSDStream._resolve_module_key(suffix, module_names)
-            if mapped is None:
-                unmatched_saved.append(suffix)
-            else:
-                mapped_names.add(mapped)
-        missing_base = sorted(
-            name for name in module_names - mapped_names if not SSDStream._is_runtime_only_param(name)
-        )
-        if unmatched_saved or missing_base:
-            detail = []
-            if unmatched_saved:
-                detail.append(f"unmatched saved keys (e.g. {sorted(unmatched_saved)[:3]})")
-            if missing_base:
-                detail.append(f"missing model keys (e.g. {missing_base[:3]})")
-            raise ValueError(
-                f"--ssd-stream requires checkpoints in the mflux layout, but {component_dir} does not match "
-                f"this model's layer names ({'; '.join(detail)}). Use an `mflux-save` folder or a "
-                "`mflux-community` repo."
-            )
+            if unmatched_saved or missing_base:
+                detail = []
+                if unmatched_saved:
+                    detail.append(f"unmatched saved keys (e.g. {sorted(unmatched_saved)[:3]})")
+                if missing_base:
+                    detail.append(f"missing model keys (e.g. {missing_base[:3]})")
+                raise ValueError(
+                    f"--ssd-stream requires checkpoints in the mflux layout, but {component_dir} does not match "
+                    f"this model's layer names in block {block_prefix!r} ({'; '.join(detail)}). Use an `mflux-save` "
+                    "folder or a `mflux-community` repo."
+                )
 
     @staticmethod
     def _resolve_module_key(suffix: str, module_names: set[str]) -> str | None:

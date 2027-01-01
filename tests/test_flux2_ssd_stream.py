@@ -201,6 +201,29 @@ def test_upstream_hf_text_encoder_is_refused_with_clear_error(tmp_path):
         Flux2Initializer._apply_ssd_stream(model, str(tmp_path), Flux2KleinWeightDefinition)
 
 
+@pytest.mark.parametrize(
+    ("block", "weight"),
+    [
+        ("transformer_blocks.0.", "attn.to_q.weight"),
+        ("transformer_blocks.1.", "attn.to_q.weight"),
+        ("single_transformer_blocks.2.", "attn.to_out.weight"),
+    ],
+)
+def test_weight_missing_from_any_block_is_refused(tmp_path, block, weight):
+    transformer = Flux2StreamSupport.transformer()
+    Flux2StreamSupport.save_sharded(transformer, tmp_path / "transformer")
+    index = tmp_path / "transformer" / "model.safetensors.index.json"
+    weight_map = json.loads(index.read_text())["weight_map"]
+    del weight_map[f"{block}{weight}"]
+    index.write_text(json.dumps({"weight_map": weight_map}))
+
+    model = SimpleNamespace(small_text_encoder=True, transformer=transformer)
+    with pytest.raises(ValueError, match="missing model keys") as error:
+        Flux2Initializer._apply_ssd_stream(model, str(tmp_path), Flux2KleinNoTextEncoderWeightDefinition)
+    assert repr(block) in str(error.value)
+    assert repr(weight) in str(error.value)
+
+
 def test_small_text_encoder_is_not_streamed(tmp_path):
     transformer = Flux2StreamSupport.transformer()
     Flux2StreamSupport.save_sharded(transformer, tmp_path / "transformer")
@@ -225,12 +248,14 @@ def test_streamed_weights_take_compute_precision_of_layer(tmp_path):
     np.testing.assert_array_equal(actual, expected)
 
 
-def test_runtime_lora_stays_resident_while_base_weights_stream(tmp_path):
+@pytest.mark.parametrize("lora_blocks", [(0, 1), (0,), (1,)])
+def test_runtime_lora_stays_resident_while_base_weights_stream(tmp_path, lora_blocks):
     transformer = Flux2StreamSupport.transformer()
     Flux2StreamSupport.save_sharded(transformer, tmp_path / "transformer")
 
     rng = np.random.default_rng(77)
-    for block in transformer.transformer_blocks:
+    for index in lora_blocks:
+        block = transformer.transformer_blocks[index]
         lora = LoRALinear.from_linear(block.attn.to_q, r=2, scale=0.5)
         lora.lora_A = mx.array(rng.standard_normal(lora.lora_A.shape).astype(np.float32) * 0.1)
         lora.lora_B = mx.array(rng.standard_normal(lora.lora_B.shape).astype(np.float32) * 0.1)
@@ -244,8 +269,8 @@ def test_runtime_lora_stays_resident_while_base_weights_stream(tmp_path):
     Flux2Initializer._apply_ssd_stream(model, str(tmp_path), Flux2KleinNoTextEncoderWeightDefinition)
     actual = np.array(transformer(hidden, enc, 0.5, img_ids, txt_ids))
     np.testing.assert_array_equal(actual, expected)
-    for block in transformer.transformer_blocks:
-        assert block.module.attn.to_q.linear.weight.size == 1
+    for index in lora_blocks:
+        assert transformer.transformer_blocks[index].module.attn.to_q.linear.weight.size == 1
 
 
 @pytest.mark.parametrize(
