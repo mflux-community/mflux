@@ -24,7 +24,7 @@ CONDITIONAL_OPTIONS = {
 def build_parser() -> CommandLineParser:
     parser = CommandLineParser(description="Generate an image based on a prompt and a controlnet reference image.")  # fmt: off
     parser.add_general_arguments()
-    parser.add_model_arguments(require_model_arg=True)
+    parser.add_model_arguments(require_model_arg=True, saved_copy_hint=False)
     parser.add_lora_arguments()
     parser.add_image_generator_arguments(supports_metadata_config=False)
     parser.add_controlnet_arguments(mode="canny")

@@ -44,13 +44,27 @@ class SaveTarget:
         if not os.access(models_dir, os.W_OK):
             raise ValueError(f"${SaveTarget.MODELS_DIR_ENV_VAR} is not writable: {models_dir}")
 
-        name = f"{SaveTarget.base_name(key, model_path)}-mflux-{SaveTarget.precision_label(key, quantize)}"
+        name = SaveTarget._default_name(key, model_path, quantize)
         if has_loras:
             return models_dir / f"{name}-lora{SaveTarget._next_lora_number(models_dir, name):02d}"
         target = models_dir / name
         if target.exists():
             raise ValueError(f"{target} exists. Delete it, or pass --path to write to it.")
         return target
+
+    @staticmethod
+    def existing_default(key: str, quantize: int) -> Path | None:
+        # The folder a finished mflux-save of this built-in model at -q N wrote without --path, if it is there.
+        # Only a hint: a folder that cannot be read counts as missing, and so does an interrupted save,
+        # which has no mflux_model.json because the save writes it last.
+        models_dir_value = os.environ.get(SaveTarget.MODELS_DIR_ENV_VAR)
+        if not models_dir_value:
+            return None
+        try:
+            saved = Path(models_dir_value).expanduser().resolve() / SaveTarget._default_name(key, None, quantize)
+            return saved if (saved / SavedModelInfo.FILE_NAME).is_file() else None
+        except (OSError, RuntimeError):
+            return None
 
     @staticmethod
     def base_name(key: str, model_path: str | None) -> str:
@@ -94,6 +108,10 @@ class SaveTarget:
             return f"q{quantize}"
         # Without --quantize, a model keeps its stored precision: FP8 for the FP8 checkpoints.
         return "fp8" if "fp8" in key else "bf16"
+
+    @staticmethod
+    def _default_name(key: str, model_path: str | None, quantize: int | None) -> str:
+        return f"{SaveTarget.base_name(key, model_path)}-mflux-{SaveTarget.precision_label(key, quantize)}"
 
     @staticmethod
     def _registry_name(key: str) -> str:

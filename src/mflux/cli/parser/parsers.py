@@ -1,8 +1,10 @@
 import argparse
 import json
+import logging
 import math
 import random
 import re
+import shlex
 import sys
 import time
 import typing as t
@@ -17,6 +19,8 @@ from mflux.models.common.schedulers import SCHEDULER_REGISTRY
 from mflux.models.flux.variants.in_context.utils.in_context_loras import LORA_NAME_MAP
 from mflux.utils import box_values, scale_factor
 from mflux.utils.logging_util import LoggingUtil
+
+logger = logging.getLogger(__name__)
 
 
 def finite_float(value: str) -> float:
@@ -127,6 +131,7 @@ def vae_tile_size(value: str) -> int:
 
 # fmt: off
 class CommandLineParser(argparse.ArgumentParser):
+    LOAD_PATH_ERROR = "--path only sets where mflux-save writes. To load a saved folder, pass it as --model <folder>."
 
     def __init__(self, *args, **kwargs):
         # Abbreviated long options (argparse's prefix matching) are rejected: option
@@ -147,7 +152,10 @@ class CommandLineParser(argparse.ArgumentParser):
         self.require_image_paths = False
         self.require_redux_image_paths = False
         self.default_model = None
+        self.saved_copy_hint = False
+        self.saved_copy_keys: tuple[str, ...] | None = None
         self.quantize_from_cli = False
+        self.loads_model = False
         self.add_argument("--verbose", "-v", action="store_true", default=False, help="Enable verbose (debug-level) logging.")
 
     def add_general_arguments(self) -> None:
@@ -211,13 +219,19 @@ class CommandLineParser(argparse.ArgumentParser):
             help="Tile overlap fraction in [0.05, 0.75]. Default: 0.25.",
         )
 
-    def add_model_arguments(self, path_type: t.Literal["load", "save"] = "load", require_model_arg: bool = True, default_model: str | None = None) -> None:
+    def add_model_arguments(self, path_type: t.Literal["load", "save"] = "load", require_model_arg: bool = True, default_model: str | None = None, saved_copy_hint: bool = True, saved_copy_keys: tuple[str, ...] | None = None) -> None:
         # `default_model` is the model this CLI runs when --model is omitted. It is only
         # read to resolve defaults that depend on the model (--steps); it is deliberately
         # NOT written to namespace.model, which stays None so the metadata-config restore
         # and the model_path computation below keep their "user named nothing" signal.
+        # `saved_copy_hint=False` is for commands that load their own model whatever built-in
+        # name --model gives (Kontext, Fill, Depth...): a saved copy of that name is not their model.
+        # `saved_copy_keys` limits the hint to these registry entries, for commands that load no other model.
         self.require_model_arg = require_model_arg
         self.default_model = default_model
+        self.loads_model = path_type == "load"
+        self.saved_copy_hint = self.loads_model and saved_copy_hint
+        self.saved_copy_keys = saved_copy_keys
         self.add_argument("--model", "-m", type=str, required=require_model_arg, action=ModelSpecAction, help=f"The model to use: a built-in model name ({', '.join(ui_defaults.canonical_model_choices())}) or any of its aliases, a HuggingFace repo org/model, or a local path.")
         if path_type == "save":
             # Not required here: mflux-save picks a folder in $MFLUX_MODELS_DIR when --path is missing.
@@ -519,6 +533,10 @@ class CommandLineParser(argparse.ArgumentParser):
             self.error(f"--image takes one PATH and an optional STRENGTH but got {len(group)} values: {' '.join(group)}\nTip: --image photo.jpg 0.6")  # fmt: off
 
     def parse_args(self) -> argparse.Namespace:  # type: ignore
+        # Checked on argv, not as a hidden option, so --help, completions and mflux-capabilities
+        # never list a --path that load commands do not take.
+        if self.loads_model and "--path" not in self._option_string_actions and self._option_was_provided("--path"):
+            self.error(CommandLineParser.LOAD_PATH_ERROR)
         namespace = super().parse_args()
         LoggingUtil.configure_logging(verbose=getattr(namespace, "verbose", False))
 
@@ -968,7 +986,35 @@ class CommandLineParser(argparse.ArgumentParser):
             # The streamer installs the saved weights over the layers and would drop a baked LoRA: keep it a runtime layer.
             namespace.bake_lora = False
 
+        if self.saved_copy_hint and not has_training_args:
+            self._hint_saved_copy(namespace)
+
         return namespace
+
+    def _hint_saved_copy(self, namespace: argparse.Namespace) -> None:
+        # A built-in name with -q N downloads that level, even when mflux-save already wrote it
+        # to its default folder. Say so; the load itself does not change.
+        # --base-model without --model can pick another entry than the default model, so no hint then.
+        model = getattr(namespace, "model", None)
+        base_model = getattr(namespace, "base_model", None)
+        if model is None and base_model is not None:
+            return
+        name = model or self.default_model
+        if name is None or getattr(namespace, "model_path", None) is not None or not isinstance(namespace.quantize, int):
+            return
+        from mflux.models.common.weights.saving.saved_model_info import SaveTarget
+
+        key = ConfigResolution.resolve_key(name)
+        # A built-in --model wins over --base-model, but with the folder as --model the base
+        # model picks the config. When the two name different entries, the hint would load
+        # the saved weights into the wrong config.
+        if base_model is not None and ConfigResolution.resolve_key(base_model) != key:
+            return
+        if self.saved_copy_keys is not None and key not in self.saved_copy_keys:
+            return
+        saved = SaveTarget.existing_default(key, namespace.quantize) if key is not None else None
+        if saved is not None:
+            logger.info(f"Found a saved copy at {saved}. Pass --model {shlex.quote(str(saved))} to load it.")
 
     @staticmethod
     def _is_prequantized_weights_source(source: str | None) -> bool:

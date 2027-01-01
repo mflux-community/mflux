@@ -147,6 +147,16 @@ The other two Z-Image commands have the same steps. `mflux-generate-z-image` is 
 > [!NOTE]
 > Z-Image Turbo attention does QK-RMSNorm, RoPE and the layout change in one fused Metal kernel. The image does not change. To use the separate operations instead, set `MFLUX_ZIMAGE_DISABLE_FUSED_QKNORM_ROPE=1`. The `--float32` option also uses the separate operations. LoRA training turns the fused kernel off, because it has no gradient.
 
+### Load a saved copy
+`mflux-save` writes a quantized copy once, so later runs load it from disk instead of downloading. `--path` belongs to `mflux-save` only: it sets where the copy goes. To load the copy, pass the folder as `--model`:
+
+```sh
+mflux-save --model z-image-turbo -q 8 --path ~/models/Z-Image-Turbo-mflux-q8
+mflux-generate-z-image-turbo --model ~/models/Z-Image-Turbo-mflux-q8 --prompt "A puffin standing on a cliff" --seed 42
+```
+
+Without `--path`, `mflux-save` writes to `$MFLUX_MODELS_DIR/Z-Image-Turbo-mflux-q8`. When that folder exists and you run `mflux-generate-z-image-turbo -q 8` on the built-in model, mflux prints the folder and the `--model` to pass. The saved copy keeps its stored quantization, so `-q` is not needed with it.
+
 ## Z-Image Turbo ControlNet (Union 2.1)
 
 `mflux-generate-z-image-controlnet` runs Z-Image-Turbo with the [Fun ControlNet Union 2.1](https://huggingface.co/alibaba-pai/Z-Image-Turbo-Fun-Controlnet-Union-2.1) from Alibaba PAI. One checkpoint takes five kinds of hint, and every hint is computed locally from an ordinary picture: `canny` and `mlsd` with OpenCV, `depth` with DepthPro, `hed` and `pose` with native MLX detectors (the detector weights download on first use). Give the picture, not a pre-drawn edge map:
