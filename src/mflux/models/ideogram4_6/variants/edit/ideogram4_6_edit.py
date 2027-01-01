@@ -19,6 +19,7 @@ class Ideogram46Edit(_Ideogram46Core):
         height: int | None = None,
         width: int | None = None,
         snapback: bool = True,
+        original_prompt: str | None = None,
     ) -> GeneratedImage:
         # width/height None -> the output comes back at the size of the first reference image. Snapback then
         # restores the pixels the edit did not change from that reference.
@@ -40,6 +41,7 @@ class Ideogram46Edit(_Ideogram46Core):
             width=width,
             references=Ideogram46ReferenceImages.prepare(images),
             image_paths=image_paths,
+            original_prompt=original_prompt,
         )
         image = generated.image
         if output_size is not None and output_size != image.size:
