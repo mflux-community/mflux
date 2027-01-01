@@ -109,7 +109,9 @@ class FluxLoRAMapping(LoRAMapping):
             target.possible_alpha_patterns.extend(f"{base}.alpha" for base in observed_bases)
             target.possible_lokr_w1_patterns.extend(f"{base}.lokr_w1" for base in observed_bases)
             target.possible_lokr_w2_patterns.extend(f"{base}.lokr_w2" for base in observed_bases)
-            target.possible_dora_scale_patterns.extend(FluxLoRAMapping._dora_scale_patterns(*observed_bases))
+            # A fused BFL target splits what it reads; the per-projection magnitude is the plain target's alone.
+            if target.up_transform is None:
+                target.possible_dora_scale_patterns.extend(FluxLoRAMapping._dora_scale_patterns(*observed_bases))
 
     @staticmethod
     def _get_standard_transformer_block_targets() -> list[LoRATarget]:

@@ -47,6 +47,7 @@ class VAETiler:
 
         out_np = np.zeros((H_lat_total, W_lat_total, latent_channels), dtype=np.float32)
         count_np = np.zeros((H_lat_total, W_lat_total, 1), dtype=np.float32)
+        encoded_dtype = None
 
         for y_lat in range(0, H_lat_total, stride_h):
             y_lat_end = min(y_lat + latent_tile_h, H_lat_total)
@@ -67,6 +68,8 @@ class VAETiler:
                 tile_sample = image[:, :, y_out:y_out_end, x_out:x_out_end]  # (1,C,h,w)
                 tile_5d = tile_sample[:, :, None, :, :]
                 enc = encode_fn(tile_5d)
+                if encoded_dtype is None:
+                    encoded_dtype = enc.dtype
 
                 if enc.shape[2] == 1:
                     enc = enc[:, :, 0, :, :]
@@ -101,7 +104,7 @@ class VAETiler:
 
         out_np = out_np / np.clip(count_np, 1e-6, None)
         out_chw = out_np.transpose(2, 0, 1)
-        return mx.array(out_chw[None, :, None, :, :])
+        return mx.array(out_chw[None, :, None, :, :], dtype=encoded_dtype)
 
     @staticmethod
     def decode_image_tiled(

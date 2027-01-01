@@ -7,18 +7,10 @@ from typing import Optional
 
 import mlx.core as mx
 from huggingface_hub import snapshot_download
+from huggingface_hub.utils import httpx
 from mlx import nn
 
 from mflux.models.common.resolution.model_revisions import ModelRevisions
-
-try:
-    from httpx import ProxyError as _ProxyError
-except ImportError:  # httpx rides in with huggingface_hub 1.x; degrade gracefully without it
-
-    class _ProxyError(Exception):
-        pass
-
-
 from mflux.models.z_image.model.z_image_transformer.attention import ZImageAttention
 from mflux.models.z_image.model.z_image_transformer.transformer import ZImageTransformer
 from mflux.models.z_image.model.z_image_transformer.transformer_block import ZImageTransformerBlock
@@ -75,7 +67,7 @@ class ZImageControlNetConfig:
             if not cfg_path.exists():
                 return ZImageControlNetConfig.defaults_union_2_1()
             cfg = json.loads(cfg_path.read_text())
-        except (OSError, ValueError, RuntimeError, _ProxyError):
+        except (OSError, ValueError, RuntimeError, httpx.ProxyError):
             return ZImageControlNetConfig.defaults_union_2_1()
 
         # Fall back to the documented-correct Union 2.1 values (strided placement, control_in_dim 33)

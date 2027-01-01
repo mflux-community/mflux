@@ -14,7 +14,7 @@ source-exclude = [
 
 [project]
 name = "mflux"
-version = "0.25.0"
+version = "0.26.0"
 description = "MLX native implementations of state-of-the-art generative image models."
 readme = "README.md"
 keywords = ["flux", "ai", "ml", "transformers", "mlx", "huggingface", "apple-silicon", "diffusers", "qwen", "qwen-image", "seedvr2", "z-image"]
@@ -25,7 +25,8 @@ requires-python = ">=3.11"
 dependencies = [
     "filelock>=4.3.0",
     "fonttools>=4.60.2",
-    "huggingface-hub>=1.1.6,<2.0",
+    # transformers 5.25.0 and later need huggingface-hub 2.x, which uses httpx2.
+    "huggingface-hub>=2.4.0,<3.0",
     "hf-transfer>=0.1.9,<1.0",
     "matplotlib>=3.9.2,<4.0",
     "mlx>=0.32.0,<0.33.0; sys_platform=='darwin'",
@@ -44,14 +45,15 @@ dependencies = [
     "toml>=0.10.2,<1.0",
     "torch>=2.13.0,<3.0",
     "tqdm>=4.66.5,<5.0",
-    "transformers>=5.5.0,<6.0",
+    # 5.25.0 is the security floor for CVE-2026-145808.
+    "transformers>=5.25.0,<6.0",
     "urllib3>=2.8.0",
     "protobuf>=4.25.0,<8.0",
     # Already present through huggingface-hub; declared so mflux-capabilities --format yaml
     # does not depend on a transitive dependency staying where it is.
     "pyyaml>=6.0,<7.0",
 
-    # Security floor for anyio, which is used transitively by httpx through huggingface-hub;
+    # Security floor for anyio, which is used transitively by httpx2 through huggingface-hub;
     # mflux does not import it directly
     "anyio>=4.14.2,<5.0",
 

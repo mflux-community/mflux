@@ -300,3 +300,14 @@ def test_validate_rejects_a_foreign_model(monkeypatch):
     with pytest.raises(ModelConfigError, match="only accepts the aliases"):
         cli.ZImageTurboCommand.validate(args)
     assert FakeZImage.instances == []
+
+
+@pytest.mark.fast
+def test_ssd_stream_with_lora_disables_bake_lora_unless_explicitly_requested(monkeypatch, lora_file):
+    args = args_for(monkeypatch, ["--prompt", "x", "--ssd-stream", "--lora", str(lora_file)])
+    assert args.ssd_stream is True
+    assert args.bake_lora is False
+
+    explicit = args_for(monkeypatch, ["--prompt", "x", "--ssd-stream", "--lora", str(lora_file), "--bake-lora"])
+    assert explicit.ssd_stream is True
+    assert explicit.bake_lora is True

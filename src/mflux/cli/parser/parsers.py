@@ -3,6 +3,7 @@ import json
 import logging
 import math
 import random
+import re
 import shlex
 import sys
 import time
@@ -152,6 +153,7 @@ class CommandLineParser(argparse.ArgumentParser):
         self.require_redux_image_paths = False
         self.default_model = None
         self.saved_copy_hint = False
+        self.saved_copy_keys: tuple[str, ...] | None = None
         self.quantize_from_cli = False
         self.loads_model = False
         self.add_argument("--verbose", "-v", action="store_true", default=False, help="Enable verbose (debug-level) logging.")
@@ -217,17 +219,19 @@ class CommandLineParser(argparse.ArgumentParser):
             help="Tile overlap fraction in [0.05, 0.75]. Default: 0.25.",
         )
 
-    def add_model_arguments(self, path_type: t.Literal["load", "save"] = "load", require_model_arg: bool = True, default_model: str | None = None, saved_copy_hint: bool = True) -> None:
+    def add_model_arguments(self, path_type: t.Literal["load", "save"] = "load", require_model_arg: bool = True, default_model: str | None = None, saved_copy_hint: bool = True, saved_copy_keys: tuple[str, ...] | None = None) -> None:
         # `default_model` is the model this CLI runs when --model is omitted. It is only
         # read to resolve defaults that depend on the model (--steps); it is deliberately
         # NOT written to namespace.model, which stays None so the metadata-config restore
         # and the model_path computation below keep their "user named nothing" signal.
         # `saved_copy_hint=False` is for commands that load their own model whatever built-in
         # name --model gives (Kontext, Fill, Depth...): a saved copy of that name is not their model.
+        # `saved_copy_keys` limits the hint to these registry entries, for commands that load no other model.
         self.require_model_arg = require_model_arg
         self.default_model = default_model
         self.loads_model = path_type == "load"
         self.saved_copy_hint = self.loads_model and saved_copy_hint
+        self.saved_copy_keys = saved_copy_keys
         self.add_argument("--model", "-m", type=str, required=require_model_arg, action=ModelSpecAction, help=f"The model to use: a built-in model name ({', '.join(ui_defaults.canonical_model_choices())}) or any of its aliases, a HuggingFace repo org/model, or a local path.")
         if path_type == "save":
             # Not required here: mflux-save picks a folder in $MFLUX_MODELS_DIR when --path is missing.
@@ -364,7 +368,7 @@ class CommandLineParser(argparse.ArgumentParser):
         self.add_argument("--pid-degrade-sigma", type=float, default=0.0, help="With --pid-decode, deliberately noise the latent to this flow-matching sigma before decoding (0.0-0.8). PiD's LQ gate was distilled on latents noised at sigma~U[0.0, 0.8]; a fully clean latent (the default, sigma=0.0) is the input it saw least during training, which can show up as over-textured detail invented on smooth areas like skin. Try 0.2 if you see that. Ignored without --pid-decode.")
 
     def add_ssd_stream_arguments(self) -> None:
-        self.add_argument("--ssd-stream", action=argparse.BooleanOptionalAction, default=False, help="Keep only the layer that is running in memory and read each layer from the model's saved shards on the SSD just before it runs (and one layer ahead while it computes). Needs weight files that name each layer as the model does: an mflux-save folder or a mflux-community repo, or for Qwen-Image-2.1 also the original repo. Meant for Macs whose RAM is smaller than the model; see the README of the model.")
+        self.add_argument("--ssd-stream", action=argparse.BooleanOptionalAction, default=False, help="Keep only the layer that is running in memory and read each layer from the model's saved shards on the SSD just before it runs (and one layer ahead while it computes). Needs weight files that name each layer as the model does: an mflux-save folder or a mflux-community repo, or an original repo whose saved layer names match the model. Meant for Macs whose RAM is smaller than the model; see the README of the model.")
 
     def add_stream_lora_arguments(self) -> None:
         self.add_argument("--stream-lora", action=argparse.BooleanOptionalAction, default=False, help="With --ssd-stream, keep the first --lora file on the SSD as well and read each block's part of it just before the block runs. Takes one kohya-named LoRA file; see the MOSS-Image README.")
@@ -705,12 +709,37 @@ class CommandLineParser(argparse.ArgumentParser):
             if namespace.guidance == guidance_default and guidance_from_metadata is not None:
                 namespace.guidance = guidance_from_metadata
             if namespace.quantize is None:
-                namespace.quantize = prior_gen_metadata.get("quantize", None)
-                if namespace.quantize is None and "quantize" in prior_gen_metadata:
-                    # The recorded run was unquantized: replay it on the upstream weights, not the memory tier (#938)
-                    from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
+                restored_quantize = prior_gen_metadata.get("quantize", None)
+                replay_source = getattr(namespace, "model", None)
+                if replay_source in ui_defaults.model_choices() and self._option_was_provided("--model", "-m"):
+                    # Built-in --model alongside a sidecar: check whether the sidecar recorded pre-quantized weights.
+                    quantize_source = (
+                        prior_gen_metadata.get("model_path")
+                        or prior_gen_metadata.get("weights_repo")
+                        or prior_gen_metadata.get("model")
+                    )
+                else:
+                    quantize_source = replay_source
+                if (
+                    getattr(namespace, "ssd_stream", False)
+                    and restored_quantize is not None
+                    and self._is_prequantized_weights_source(quantize_source)
+                ):
+                    # Replaying pre-quantized weights with --ssd-stream: the weights already carry their bit width,
+                    # so restoring quantize from metadata would make SSDStream.validate reject it as -q.
+                    pass
+                else:
+                    namespace.quantize = restored_quantize
+                    if namespace.quantize is None and "quantize" in prior_gen_metadata:
+                        # The recorded run was unquantized: replay it on the upstream weights, not the memory tier (#938);
+                        # with --ssd-stream, prefer the mflux-community bf16 repo so models that cannot stream upstream still work.
+                        from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
 
-                    namespace.quantize = PrequantizedResolution.UPSTREAM
+                        namespace.quantize = (
+                            PrequantizedResolution.BF16
+                            if getattr(namespace, "ssd_stream", False)
+                            else PrequantizedResolution.UPSTREAM
+                        )
             seed_from_metadata = prior_gen_metadata.get("seed", None)
             if namespace.seed is None and seed_from_metadata is not None:
                 namespace.seed = [seed_from_metadata]
@@ -946,6 +975,14 @@ class CommandLineParser(argparse.ArgumentParser):
 
             namespace.quantize = PrequantizedResolution.from_cli(namespace.quantize)
 
+        if (
+            getattr(namespace, "ssd_stream", False)
+            and hasattr(namespace, "bake_lora")
+            and not self._option_was_provided("--bake-lora", "--no-bake-lora")
+        ):
+            # The streamer installs the saved weights over the layers and would drop a baked LoRA: keep it a runtime layer.
+            namespace.bake_lora = False
+
         if self.saved_copy_hint and not has_training_args:
             self._hint_saved_copy(namespace)
 
@@ -970,6 +1007,50 @@ class CommandLineParser(argparse.ArgumentParser):
         # the saved weights into the wrong config.
         if base_model is not None and ConfigResolution.resolve_key(base_model) != key:
             return
+        if self.saved_copy_keys is not None and key not in self.saved_copy_keys:
+            return
         saved = SaveTarget.existing_default(key, namespace.quantize) if key is not None else None
         if saved is not None:
             logger.info(f"Found a saved copy at {saved}. Pass --model {shlex.quote(str(saved))} to load it.")
+
+    @staticmethod
+    def _is_prequantized_weights_source(source: str | None) -> bool:
+        if not source or source in ui_defaults.model_choices():
+            return False
+        from mflux.models.common.config.model_config import AVAILABLE_MODELS
+
+        if source in {config.model_name for config in AVAILABLE_MODELS.values()}:
+            return False
+        from mflux.models.common.weights.saving.saved_model_info import SaveTarget, UpstreamLocator
+
+        root = Path(source).expanduser()
+        if not root.is_dir():
+            snapshot = UpstreamLocator.find(None, source).snapshot
+            root = snapshot if snapshot is not None and snapshot.is_dir() else None
+        if root is not None:
+            has_index = any(root.glob("model.safetensors.index.json")) or any(
+                root.glob("*/model.safetensors.index.json")
+            )
+            if has_index:
+                return SaveTarget.stored_quantization(str(root)) is not None
+            shards = [*root.glob("*.safetensors"), *root.glob("*/*.safetensors")]
+            if shards:
+                return CommandLineParser._shard_has_quantization(shards)
+        return bool(re.search(r"-q\d+$", source.rstrip("/"), re.IGNORECASE))
+
+    @staticmethod
+    def _shard_has_quantization(shards: list[Path]) -> bool:
+        for shard in sorted(shards):
+            try:
+                with shard.open("rb") as handle:
+                    header_len = int.from_bytes(handle.read(8), "little")
+                    if header_len == 0 or header_len > 16 * 1024 * 1024:
+                        continue
+                    header = json.loads(handle.read(header_len).decode("utf-8"))
+                level = (header.get("__metadata__") or {}).get("quantization_level")
+                if level not in (None, "None", "null", ""):
+                    int(level)
+                    return True
+            except (OSError, ValueError, TypeError, AttributeError):
+                continue
+        return False

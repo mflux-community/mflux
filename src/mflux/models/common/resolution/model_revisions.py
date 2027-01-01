@@ -44,6 +44,7 @@ class ModelRevisions:
         "ideogram-ai/ideogram-4-fp8": "ee79a7237b519f1402ceacf952f30c8a31ec5073",
         "ideogram-ai/Ideogram-4.6-dev": "3293483fef40536b15b2edbb9696ecb870432493",
         "inclusionAI/Ming-Image-0.1-Design": "208087ada1486931692c1896f38d4cd16ff3df82",
+        "inclusionAI/Ming-Image-0.2-Design": "0d203f806e99f4979d26ea3d19f60a7bd4f2292b",
         "InstantX/FLUX.1-dev-Controlnet-Canny": "e7cee4b2afa335bf8f913f2b044764b1a1b01881",
         "jasperai/Flux.1-dev-Controlnet-Upscaler": "866bf7df8056351506e264551a37a3035e571954",
         "kandinskylab/Kandinsky-ImageSR-2.0": "8282a763d733ca85c05ec239f0b8056b8248c0bd",

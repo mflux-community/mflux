@@ -59,6 +59,7 @@ MODEL_INFERENCE_STEPS = {
     "krea-dev": 25,
     "lens-turbo": 4,
     "ming-image-design": 12,
+    "ming-image-0.2-design": 12,
     "moss-image-base": 50,
     "moss-image-sft": 50,
     "qwen-image": 20,
@@ -173,6 +174,9 @@ def model_inference_steps(model_name: str | None, base_model: str | None = None,
     # than the generic 25 over-running. "klein-9b" buried mid-name or in a directory
     # component is not a signal.
     basename = model_name.rstrip("/").rsplit("/", 1)[-1].lower()
+    # Match the existing klein-base aliases without turning local folder names into built-in models.
+    if basename.startswith("flux-2-klein-base-"):
+        basename = basename.removeprefix("flux-2-")
     matches = []
     for key, config in AVAILABLE_MODELS.items():
         for alias in config.aliases:

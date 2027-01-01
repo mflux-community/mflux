@@ -370,6 +370,15 @@ OVERLAY: dict[str, tuple[str, str, str, list[str], list[str], str, list[str] | N
         "active",
         STANDARD_QUANTS,
     ),
+    "ming-image-0.2-design": (
+        "image",
+        "ming-image",
+        "ming-image-0.2-design",
+        ["mflux-generate-ming"],
+        [],
+        "active",
+        STANDARD_QUANTS,
+    ),
     "moss-image-sft": (
         "image",
         "moss-image",

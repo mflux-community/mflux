@@ -19,6 +19,7 @@ from mflux.models.flux.cli import (
     flux_upscale,
 )
 from mflux.models.flux2.cli import flux2_generate
+from mflux.models.seedvr2.cli import seedvr2_upscale
 from mflux.models.z_image.cli import z_image_turbo_generate
 
 PARSER_LOGGER = "mflux.cli.parser.parsers"
@@ -301,3 +302,18 @@ def test_an_unreadable_models_dir_does_not_stop_the_run(tmp_path, monkeypatch):
         assert SaveTarget.existing_default("z-image-turbo", 8) is None
     finally:
         models.chmod(0o755)
+
+
+@pytest.mark.fast
+@pytest.mark.parametrize(
+    "model, folder, hinted",
+    [("dev", "FLUX.1-dev-mflux-q8", False), ("seedvr2-7b", "SeedVR2_comfyUI-7b-mflux-q8", True)],
+)
+def test_seedvr2_hints_only_for_a_seedvr2_checkpoint(models_dir, caplog, model, folder, hinted):
+    _finished_save(models_dir / folder)
+    with caplog.at_level(logging.INFO, logger=PARSER_LOGGER):
+        _parse(
+            seedvr2_upscale.build_parser(),
+            ["mflux-upscale-seedvr2", "--model", model, "-q", "8", "--image-path", "in.png"],
+        )
+    assert _hinted(caplog) is hinted

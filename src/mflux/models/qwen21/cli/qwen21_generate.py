@@ -59,10 +59,6 @@ def main():
     )
     Qwen21TurboScheduler.check_args(parser, args, model_config)
 
-    lora_kwargs = lora_init_kwargs_from_args(args)
-    if args.ssd_stream and not CommandLineParser._option_was_provided("--bake-lora", "--no-bake-lora"):
-        # The streamer installs the saved weights over the layers and would drop a baked LoRA: keep it a runtime layer.
-        lora_kwargs["bake_lora"] = False
     qwen = QwenImage21(
         quantize=args.quantize,
         model_path=args.model_path,
@@ -70,7 +66,7 @@ def main():
         compute_precision=ComputePrecision.dtype_for(args.compute_precision),
         small_text_encoder=args.small_text_encoder,
         ssd_stream=args.ssd_stream,
-        **lora_kwargs,
+        **lora_init_kwargs_from_args(args),
     )
     VAEDecodeOptions.apply(args, qwen)
 

@@ -103,7 +103,7 @@ def _expand_image_paths(image_paths: list[Path]) -> list[Path]:
 def build_parser() -> CommandLineParser:
     parser = CommandLineParser(description="Upscale an image using SeedVR2 diffusion-based super-resolution.")
     parser.add_general_arguments()
-    parser.add_model_arguments(require_model_arg=False)
+    parser.add_model_arguments(require_model_arg=False, saved_copy_keys=("seedvr2-3b", "seedvr2-7b"))
     parser.add_seedvr2_upscale_arguments()
     parser.add_output_arguments()
     return parser

@@ -10,6 +10,7 @@ from transformers import PreTrainedTokenizer
 
 from mflux.models.common.compute_precision import ComputePrecision
 from mflux.models.common.lora.mapping.lora_saver import LoRASaver
+from mflux.models.common.ssd_stream.ssd_stream import SSDStream
 from mflux.models.common.weights.loading.weight_definition import ComponentDefinition
 from mflux.utils.version_util import VersionUtil
 
@@ -30,6 +31,7 @@ class ModelSaver:
         # source stores it (the Qwen-Image-2.1-Turbo VAE runs in float32 from bfloat16 weights).
         # Refused before anything is baked or written: a model built with compute_precision holds float16
         # casts of its attention and feed-forward parameters, not the weights it loaded.
+        SSDStream.ensure_savable(model)
         for component_def in weight_definition.get_components():
             component = getattr(model, component_def.model_attr or component_def.name, None)
             if component is not None:

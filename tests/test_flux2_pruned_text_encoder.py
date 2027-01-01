@@ -2,10 +2,10 @@ import re
 import sys
 from types import SimpleNamespace
 
-import httpx
 import mlx.core as mx
 import pytest
 from huggingface_hub.errors import RepositoryNotFoundError
+from huggingface_hub.utils import httpx
 from mlx import nn
 from mlx.utils import tree_flatten
 

@@ -58,7 +58,13 @@ class LoKrLinear(nn.Module):
                 f"lokr_w1={self.lokr_w1.shape}, lokr_w2={self.lokr_w2.shape}"
             )
 
-        if self.dora_scale is not None and self.dora_scale.size != self.output_dims:
+        # One magnitude per output row, (out, 1) or (out,). A (1, in) magnitude is per input
+        # column; on a square layer its size alone would pass for the per-row one.
+        if self.dora_scale is not None and (
+            self.dora_scale.ndim not in (1, 2)
+            or self.dora_scale.shape[0] != self.output_dims
+            or self.dora_scale.size != self.output_dims
+        ):
             raise ValueError(
                 "LoKr dora_scale does not match target output dimension: "
                 f"target_output={self.output_dims}, dora_scale={self.dora_scale.shape}"

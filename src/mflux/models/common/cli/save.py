@@ -89,6 +89,7 @@ MODEL_CLASSES: dict[str, type] = {
     "krea-2-raw": Krea2,
     "krea-dev": Flux1,
     "ming-image-design": MingImage,
+    "ming-image-0.2-design": MingImage,
     "moss-image-base": MOSSImage,
     "moss-image-sft": MOSSImage,
     "qwen-image": QwenImage,

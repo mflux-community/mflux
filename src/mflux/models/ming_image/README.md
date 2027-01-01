@@ -1,10 +1,13 @@
 # Ming-Image
 
-This directory contains MFLUX's MLX implementation of **inclusionAI Ming-Image-0.1-Design**, a
-text-to-image model tuned for graphic design (posters, cards, UI, typography) that outputs
-**RGBA** images.
+Ming-Image Design generates **RGBA** images from text prompts for posters, cards, UI layouts and typography.
 
-The checkpoint is three models glued together:
+| Checkpoint | `--model` names |
+|---|---|
+| [0.1 Design](https://huggingface.co/inclusionAI/Ming-Image-0.1-Design) (default) | `ming-image-design`, `ming-image`, `ming-design`, `ming` |
+| [0.2 Design](https://huggingface.co/inclusionAI/Ming-Image-0.2-Design) | `ming-image-0.2-design`, `ming-image-0.2`, `ming-image-0-2`, `ming-0.2` |
+
+Both versions use the same architecture. Version 0.2 updates the DiT, connector and projection heads.
 
 | Part | Architecture | Size |
 |---|---|---|
@@ -19,18 +22,26 @@ straight to DiT width (`cap_feats_2`). The DiT reuses the Z-Image blocks and wei
 The Qwen2.5 ViT inside the checkpoint's `mllm/` folder is not used for text-to-image and is
 never loaded.
 
-## Example
+## Select a version
+
+Omit `--model` to use 0.1. To select 0.2, use the following command.
+
+> **Storage and memory:** Each upstream checkpoint contains about 53 GB of weights.
+> Both versions load the upstream weights before quantization, even with `-q`.
+> On a Mac with limited memory, use a model that you saved on a larger machine.
 
 ```sh
 mflux-generate-ming \
-  --model path/to/ming-image-q8-te5 \
+  --model ming-image-0.2-design \
   --prompt "A minimalist poster that says HELLO MAC" \
   --width 1024 --height 1024 \
   --steps 12 \
   --seed 42
 ```
 
-Output PNGs keep the alpha channel; pass `--flatten-alpha` for an RGB image on white.
+Output PNGs keep the alpha channel. Pass `--flatten-alpha` for an RGB image on white.
+For a local checkpoint, replace the model name with the folder path. If its name does not
+identify the version, add `--base-model ming-image-0.2-design` for 0.2.
 
 Defaults follow the official pipeline: 12 steps (the schedule's last step has sigma 0, so 11
 DiT evaluations), guidance 1.0 (CFG off; `--guidance` > 1 uses the official zeroed-condition
@@ -40,30 +51,37 @@ of 16 works.
 
 ## Quantization
 
-The text encoder is quantized separately from the DiT:
+The [MFLUX community](https://huggingface.co/models?author=mflux-community&search=ming)
+publishes pre-quantized checkpoints for 0.1 only. Neither version selects these automatically.
+Use `--model` with the saved folder or an explicit repository ID to load a pre-quantized model.
+
+For upstream weights, `-q` accepts 3, 4, 5, 6 or 8 bits. The text encoder uses the same
+level unless you pass `--text-encoder-quantize`. The routers, norms, learned query tokens
+and projection heads stay in full precision.
 
 ```sh
-# 8-bit DiT and connector, 4-bit MoE text encoder (~17 GB on disk)
-mflux-generate-ming --prompt "..." -q 8 --text-encoder-quantize 4
+# 8-bit DiT and connector, 4-bit MoE text encoder
+mflux-generate-ming --model ming-0.2 --prompt "A poster that says HELLO MAC" -q 8 --text-encoder-quantize 4
 ```
 
-Keep the DiT at 8 bits: at 4 bits its typography visibly degrades (broken strokes in large
-headline letters), which matters for a design model. The text encoder tolerates 4 bits well.
-The routers, norms, learned query tokens and projection heads stay in full precision.
-
-Quantizing from the original checkpoint needs the bf16 weights in memory (~50 GB with the
-unused ViT). On a smaller machine, convert once elsewhere and load the saved model:
+To save a model, allow space for both the original weights and the saved copy.
 
 ```sh
-mflux-save --model ming-image-design --path ming-q8 -q 8
+mflux-save --model ming-image-0.2-design --path ming-image-0.2-design-q8 -q 8
+mflux-generate-ming --model ./ming-image-0.2-design-q8 --prompt "A poster that says HELLO MAC"
 ```
 
-(`mflux-save` applies one level to every component; `MingImage(quantize=8,
-text_encoder_quantize=4).save_model(path)` writes the mixed variant, and a saved mixed
-checkpoint reloads each layer at the precision it was stored with.)
+`mflux-save` uses one level for all eligible layers. To save a mixed model, pass
+`quantize=8, text_encoder_quantize=4` to the Python constructor below and call
+`model.save_model(path)`. Each layer reloads at its stored precision.
 
 The CLI encodes the prompt once and frees the text encoder before denoising, so peak memory
 is the larger of the two stages rather than their sum.
+
+## Measurements for 0.1 Design
+
+These size, quality and performance results apply to 0.1 only. At 4 bits the 0.1 DiT
+can break strokes in large letters. For typography, keep the DiT at 8 bits.
 
 | Text encoder bits (DiT q8) | Size on disk | Fidelity vs official (same noise) |
 |---|---|---|
@@ -72,7 +90,7 @@ is the larger of the two stages rather than their sum.
 | 5 | 19.3 GB | matches (recommended for 24 GB Macs) |
 | 4 | 17.3 GB | clean typography, but scene details drift |
 
-## Performance
+### Performance
 
 Base M4 Mac mini (10-core GPU, 24 GB), q8 DiT + q5 text encoder, 12 steps:
 
@@ -84,7 +102,7 @@ Base M4 Mac mini (10-core GPU, 24 GB), q8 DiT + q5 text encoder, 12 steps:
 
 The DiT is compute-bound on this GPU (~20 s per step at 1024²); `mx.compile` does not change it.
 
-## Fidelity notes
+### Fidelity notes
 
 Verified stage by stage against tensors dumped from the official PyTorch pipeline (cosine
 similarity, bf16): DiT step outputs 0.9999+, VAE 0.99999, connector 0.9999; the text
@@ -99,13 +117,18 @@ spread. Two upstream behaviours are reproduced on purpose:
 - The scheduler's `use_dynamic_shifting` override in the official code never reaches the
   frozen config, so the effective schedule is the static shift of 6.
 
+## Python API
+
+Use `MingImage()` for 0.1. For 0.2, pass its model configuration explicitly.
+
 <details>
-<summary>Python API</summary>
+<summary>Generate with 0.2</summary>
 
 ```python
+from mflux.models.common.config import ModelConfig
 from mflux.models.ming_image import MingImage
 
-model = MingImage(model_path="path/to/ming-image-q8-te4")
+model = MingImage(model_config=ModelConfig.ming_image_0_2_design())
 image = model.generate_image(
     seed=42,
     prompt="A minimalist poster that says HELLO MAC",

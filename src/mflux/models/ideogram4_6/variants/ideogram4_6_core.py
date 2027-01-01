@@ -6,6 +6,9 @@ import PIL.Image
 from mlx import nn
 
 from mflux.models.common.config import Config, ModelConfig
+from mflux.models.common.lora.layer.fused_linear_lora_layer import FusedLoRALinear
+from mflux.models.common.lora.layer.linear_lokr_layer import LoKrLinear
+from mflux.models.common.lora.layer.linear_lora_layer import LoRALinear
 from mflux.models.common.vae.vae_decode_options import VAEDecodeOptions
 from mflux.models.common.vae.vae_util import VAEUtil
 from mflux.models.common.weights.saving.model_saver import ModelSaver
@@ -32,22 +35,35 @@ class _Ideogram46Core(nn.Module):
         quantize: int | None = None,
         model_path: str | None = None,
         model_config: ModelConfig | None = None,
+        lora_paths: list[str] | None = None,
+        lora_scales: list[float] | None = None,
+        bake_lora: bool = True,
     ):
         super().__init__()
+        self.bake_lora = bake_lora
         Ideogram46Initializer.init(
             model=self,
             quantize=quantize,
             model_path=model_path,
             model_config=model_config or ModelConfig.ideogram4_6_dev(),
+            lora_paths=lora_paths,
+            lora_scales=lora_scales,
+            bake_lora=bake_lora,
         )
 
     def save_model(self, base_path: str) -> None:
-        ModelSaver.save_model(
-            model=self,
-            bits=self.bits,
-            base_path=base_path,
-            weight_definition=Ideogram46WeightDefinition,
-        )
+        try:
+            ModelSaver.save_model(
+                model=self,
+                bits=self.bits,
+                base_path=base_path,
+                weight_definition=Ideogram46WeightDefinition,
+            )
+        finally:
+            # The save bakes the adapters into this model too, and they stay baked when writing the files fails.
+            adapters = (LoRALinear, LoKrLinear, FusedLoRALinear)
+            if not any(isinstance(module, adapters) for _, module in self.named_modules()):
+                self.bake_lora = True
 
     def _generate(
         self,
@@ -135,8 +151,14 @@ class _Ideogram46Core(nn.Module):
             prompt=prompt,
             quantization=self.bits,
             image_paths=image_paths,
+            lora_paths=self.lora_paths,
+            lora_scales=self.lora_scales,
             generation_time=time_steps.format_dict["elapsed"],
-            generation_parameters=VAEDecodeOptions.generation_parameters(self),
+            generation_parameters={
+                **VAEDecodeOptions.generation_parameters(self),
+                # Merged and runtime LoRAs give different images, so a LoRA run records which one it used.
+                **({"bake_lora": self.bake_lora} if self.lora_paths else {}),
+            },
         )
 
     def _embed_prompt(self, prompt: str, inputs: dict[str, Any]) -> mx.array:
