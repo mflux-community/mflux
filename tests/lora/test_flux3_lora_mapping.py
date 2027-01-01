@@ -311,4 +311,4 @@ def test_flux3_capabilities_report_lora_as_honored(name, cli):
 def test_lora_arguments_come_after_the_existing_positional_ones(model_class):
     # Flux3Klein(quantize, model_path, model_config, compute_precision) was the signature before LoRA support.
     names = list(inspect.signature(model_class.__init__).parameters)[1:]
-    assert names == ["quantize", "model_path", "model_config", "compute_precision", "lora_paths", "lora_scales", "bake_lora"]  # fmt: skip
+    assert names == ["quantize", "model_path", "model_config", "compute_precision", "lora_paths", "lora_scales", "bake_lora", "ssd_stream"]  # fmt: skip

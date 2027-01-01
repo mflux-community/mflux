@@ -4,7 +4,7 @@ from mflux.callbacks.callback_registry import CallbackRegistry
 from mflux.models.common.compute_precision import ComputePrecision
 from mflux.models.common.config import ModelConfig
 from mflux.models.common.lora.mapping.lora_loader import LoRALoader
-from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
+from mflux.models.common.ssd_stream.ssd_stream import SSDStream
 from mflux.models.common.tokenizer import TokenizerLoader
 from mflux.models.common.weights.loading.loaded_weights import LoadedWeights
 from mflux.models.common.weights.loading.weight_applier import WeightApplier
@@ -31,18 +31,30 @@ class Flux3Initializer:
         lora_scales: list[float] | None = None,
         bake_lora: bool = True,
         compute_precision: mx.Dtype | None = None,
+        ssd_stream: bool = False,
     ) -> None:
+        if ssd_stream:
+            SSDStream.validate(
+                quantize,
+                lora_paths,
+                bake_lora,
+                allow_upstream=False,
+                model_path=model_path,
+                model_config=model_config,
+            )
         precision = ComputePrecision(compute_precision)
         definition = Flux3Initializer.weight_definition(model_config)
-        path = PrequantizedResolution.weights_root(
+        path = SSDStream.weights_root(
             model_config,
             model_path,
             quantize,
             has_loras=bool(lora_paths),
             bake_lora=bake_lora,
-            **PrequantizedResolution.layout(definition),
+            definition=definition,
+            ssd_stream=ssd_stream,
         )
         Flux3Initializer._init_config(model, model_config)
+        model.ssd_stream = ssd_stream
         weights = Flux3Initializer._load_weights(path, definition)
         Flux3Initializer._check_checkpoint_kind(weights, model_config, path)
         Flux3Initializer._init_tokenizers(model, path)
@@ -53,6 +65,8 @@ class Flux3Initializer:
         if compute_precision is not None:
             # Last, so it casts the final parameters, whatever quantization and LoRA produced.
             model.transformer.apply_compute_precision(precision)
+        if ssd_stream:
+            Flux3Initializer._apply_ssd_stream(model, path, definition)
 
     @staticmethod
     def _init_config(model, model_config: ModelConfig) -> None:
@@ -136,3 +150,22 @@ class Flux3Initializer:
             bake_lora=bake_lora,
             dense_weights=weights.dense_component("transformer"),
         )
+
+    @staticmethod
+    def _apply_ssd_stream(model, path: str, definition) -> None:
+        root = SSDStream.resolve_root(path, definition)
+        SSDStream.wrap_component(
+            root,
+            "text_encoder",
+            [(model.text_encoder.layers, "layers.")],
+            cycle=False,
+        )
+        # Each early mode group and the single-stream group get a non-cycling Streamer so interleaved early
+        # passes (image, image_cond, txt) hit their own prefetch without leaving stale blocks pending afterward.
+        for modules, prefix in (
+            (model.transformer.mode_blocks["image"], "mode_blocks.image."),
+            (model.transformer.mode_blocks["image_cond"], "mode_blocks.image_cond."),
+            (model.transformer.txt_mode_blocks, "txt_mode_blocks."),
+            (model.transformer.single_transformer_blocks, "single_transformer_blocks."),
+        ):
+            SSDStream.wrap_component(root, "transformer", [(modules, prefix)], cycle=False)

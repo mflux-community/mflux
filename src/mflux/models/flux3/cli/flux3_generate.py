@@ -4,6 +4,7 @@ from mflux.cli.parser.parsers import CommandLineParser, lora_init_kwargs_from_ar
 from mflux.models.common.compute_precision import ComputePrecision
 from mflux.models.common.config.model_config import AVAILABLE_MODELS
 from mflux.models.common.resolution.config_resolution import ConfigResolution
+from mflux.models.common.ssd_stream.ssd_stream import SSDStream
 from mflux.models.common.vae.vae_decode_options import VAEDecodeOptions
 from mflux.models.flux3.latent_creator.flux3_latent_creator import Flux3LatentCreator
 from mflux.models.flux3.variants import Flux3Klein
@@ -24,6 +25,7 @@ IGNORED_OPTIONS = {
 }
 
 CONDITIONAL_OPTIONS = {
+    **SSDStream.conditional_option(),
     "--guidance": {
         "condition": "base (non-distilled) FLUX 3 Image Klein checkpoints",
         "reason": "the distilled checkpoint has no CFG branch, so the value is ignored with a warning.",
@@ -42,6 +44,7 @@ def build_parser() -> CommandLineParser:
     parser.add_image_generator_arguments(supports_metadata_config=True, supports_dimension_scale_factor=True)
     parser.add_compute_precision_arguments()
     parser.add_lora_arguments()
+    parser.add_ssd_stream_arguments()
     parser.add_output_arguments()
     parser.add_vae_full_precision_arguments()
     return parser
@@ -63,6 +66,18 @@ def main():
         extra_keys=FAMILY_MODELS,
         base_model=args.base_model,
     )
+    if args.ssd_stream:
+        try:
+            SSDStream.validate(
+                args.quantize,
+                args.lora_paths,
+                args.bake_lora,
+                allow_upstream=False,
+                model_path=args.model_path,
+                model_config=model_config,
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
 
     CommandLineParser.warn_ignored_options(IGNORED_OPTIONS)
     if not model_config.supports_guidance:
@@ -71,6 +86,7 @@ def main():
         model_config=model_config,
         quantize=args.quantize,
         model_path=args.model_path,
+        ssd_stream=args.ssd_stream,
         **lora_init_kwargs_from_args(args),
         compute_precision=ComputePrecision.dtype_for(args.compute_precision),
     )
