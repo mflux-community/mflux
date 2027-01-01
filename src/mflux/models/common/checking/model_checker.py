@@ -290,6 +290,10 @@ class ModelChecker:
             from mflux.models.dreamlite.weights.dreamlite_weight_definition import DreamLiteWeightDefinition
 
             return DreamLiteWeightDefinition
+        if key in {"dreamlite2", "dreamlite2-mobile"}:
+            from mflux.models.dreamlite2.weights.dreamlite2_weight_definition import DreamLite2WeightDefinition
+
+            return DreamLite2WeightDefinition
         if key in {"ernie-image", "ernie-image-turbo"}:
             from mflux.models.ernie_image.weights.ernie_weight_definition import ErnieWeightDefinition
 

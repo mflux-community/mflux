@@ -177,6 +177,16 @@ class ModelConfig:
 
     @staticmethod
     @lru_cache
+    def dreamlite2() -> "ModelConfig":
+        return AVAILABLE_MODELS["dreamlite2"]
+
+    @staticmethod
+    @lru_cache
+    def dreamlite2_mobile() -> "ModelConfig":
+        return AVAILABLE_MODELS["dreamlite2-mobile"]
+
+    @staticmethod
+    @lru_cache
     def krea2() -> "ModelConfig":
         return AVAILABLE_MODELS["krea-2"]
 
@@ -692,6 +702,30 @@ AVAILABLE_MODELS = {
         priority=44,
         aliases=["dreamlite-mobile"],
         model_name="carlofkl/DreamLite-mobile",
+        base_model=None,
+        controlnet_model=None,
+        custom_transformer_model=None,
+        num_train_steps=1000,
+        max_sequence_length=None,
+        supports_guidance=False,
+        requires_sigma_shift=False,
+    ),
+    "dreamlite2": ModelConfig(
+        priority=47,
+        aliases=["dreamlite2", "dreamlite2-base"],
+        model_name="ByteDance/DreamLite2",
+        base_model=None,
+        controlnet_model=None,
+        custom_transformer_model=None,
+        num_train_steps=1000,
+        max_sequence_length=None,
+        supports_guidance=True,
+        requires_sigma_shift=False,
+    ),
+    "dreamlite2-mobile": ModelConfig(
+        priority=48,
+        aliases=["dreamlite2-mobile"],
+        model_name="ByteDance/DreamLite2",
         base_model=None,
         controlnet_model=None,
         custom_transformer_model=None,
