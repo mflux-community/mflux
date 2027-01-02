@@ -31,35 +31,8 @@ just approve-new-contributors
 Report the printed summary: how many runs were approved, skipped and failed. If an approval
 fails, the recipe prints the GitHub error and exits with a non-zero status. Report that error.
 
-If `just` is unavailable, do it directly with `gh`:
-
-```sh
-set -euo pipefail
-repo="mflux-community/mflux"
-failed=0
-# Checked assignments: a failed gh call aborts the script instead of looping over nothing.
-prs=$(gh pr list -R "$repo" --state open --limit 1000 --json number --jq '.[].number')
-for pr in $(printf '%s\n' "$prs"); do
-  info=$(gh pr view "$pr" -R "$repo" --json headRefOid,headRefName,headRepository,headRepositoryOwner \
-    --jq '[.headRefOid, .headRefName, (.headRepositoryOwner.login + "/" + .headRepository.name)] | @tsv')
-  IFS=$'\t' read -r sha branch head_repo <<< "$info"
-  # The branch name comes from the contributor: pass it to jq as data (--arg), never as query text.
-  runs=$(gh api --paginate "repos/$repo/actions/runs?status=action_required&event=pull_request&head_sha=$sha&per_page=100" \
-    | jq -r --arg sha "$sha" --arg branch "$branch" --arg repo "$head_repo" \
-      '.workflow_runs[] | select(.head_sha == $sha and .head_branch == $branch and .head_repository.full_name == $repo) | .id')
-  for id in $(printf '%s\n' "$runs"); do
-    # Re-read the PR head just before approving.
-    [ "$(gh pr view "$pr" -R "$repo" --json state,headRefOid --jq '.state + " " + .headRefOid')" = "OPEN $sha" ] || continue
-    if gh api "repos/$repo/actions/runs/$id/approve" -X POST >/dev/null; then
-      echo "approved $id (PR #$pr)"
-    else
-      echo "failed $id (PR #$pr)"
-      failed=$((failed + 1))
-    fi
-  done
-done
-[ "$failed" -eq 0 ]
-```
+If `just` is unavailable, install it (`brew install just`), then run the recipe. Do not approve runs with
+hand-written `gh` commands: the recipe is the only copy of the checks above.
 
 ## After approving
 
