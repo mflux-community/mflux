@@ -24,6 +24,7 @@ class _Flux3KleinCore(nn.Module):
     vae: Flux2VAE
     transformer: Flux3Transformer
     text_encoder: Qwen3TextEncoder
+    ssd_stream: bool = False
 
     def __init__(
         self,
@@ -34,6 +35,7 @@ class _Flux3KleinCore(nn.Module):
         lora_paths: list[str] | None = None,
         lora_scales: list[float] | None = None,
         bake_lora: bool = True,
+        ssd_stream: bool = False,
     ):
         super().__init__()
         Flux3Initializer.init(
@@ -45,6 +47,7 @@ class _Flux3KleinCore(nn.Module):
             bake_lora=bake_lora,
             model_config=model_config or ModelConfig.flux3_image_klein(),
             compute_precision=compute_precision,
+            ssd_stream=ssd_stream,
         )
 
     def save_model(self, base_path: str) -> None:

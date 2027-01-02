@@ -213,6 +213,20 @@ Measured as a decode of saved latents, with only the VAE loaded (`-q 8` latents,
 > [!WARNING]
 > mflux downloads about 20 GB per checkpoint: the transformer (11.1 GB), the text encoder (8.9 GB) and the VAE (0.3 GB). The Hugging Face repositories also hold the BFL-format `model.safetensors` and `ae.safetensors` (about 11 GB more) that mflux does not fetch. The distilled and the Base checkpoint are separate downloads. Use quantization for smaller sizes on disk and in memory.
 
+## Streaming from the SSD (`--ssd-stream`)
+`mflux-generate-flux3` and `mflux-generate-flux3-edit` support `--ssd-stream` (Python: `ssd_stream=True`) on checkpoints saved in the mflux layout (`mflux-save` or an `mflux-community` repo). The Qwen3-VL text-encoder layers and the transformer's per-mode and single-stream blocks run one at a time from the SSD. See [SSD streaming](../common/README.md#ssd-streaming---ssd-stream) for how it works.
+
+```sh
+mflux-generate-flux3 \
+  --model /path/to/flux3-klein-mflux \
+  --ssd-stream --mlx-cache-limit-gb 0.5 \
+  --prompt "A red fox sitting in fresh snow at the edge of a pine forest."
+```
+
+- `--ssd-stream` stops with an error before reading weights when combined with a quantizing `-q/--quantize` bit width (`3`–`8`), with `-q none` (`off`/`0`) on a built-in model name, with an explicit upstream repository id (`black-forest-labs/flux-3-image-klein` or `black-forest-labs/flux-3-image-klein-base`), or with `--bake-lora` and a `--lora`. Stream a pre-quantized checkpoint without passing `-q`, or use `-q bf16` (`-q 16`) with a built-in model name to select the `mflux-community` bf16 repo. With `--ssd-stream`, the CLI keeps `--lora` as runtime layers unless `--bake-lora` is explicitly passed (in Python, pass `bake_lora=False`).
+- `--compute-precision` is applied before wrapping, so streamed weights are cast to the layer's compute dtype as they load.
+- `save_model()` raises on a streamed model.
+
 ## Notes
 - `--negative-prompt` is not supported and exits with an error.
 - `--guidance` only matters for the Base checkpoint. The distilled checkpoint ignores it with a warning.
