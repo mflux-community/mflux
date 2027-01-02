@@ -133,3 +133,103 @@ def test_text_encoder_key_transform():
         "embed_tokens.weight"
     )
     assert DreamLite2WeightDefinition._text_encoder_key("model.visual.patch_embed.weight") is None
+
+
+def test_edit_cli_ignored_guidance_and_help_text():
+    from mflux.cli.capabilities import build_capabilities
+    from mflux.models.dreamlite2.cli import dreamlite2_edit_generate, dreamlite2_generate
+
+    assert "float16" in dreamlite2_generate.COMPUTE_PRECISION_HELP
+    assert "bfloat16" not in dreamlite2_generate.COMPUTE_PRECISION_HELP
+    assert "float32" not in dreamlite2_generate.COMPUTE_PRECISION_HELP
+    assert "--guidance" in dreamlite2_edit_generate.IGNORED_OPTIONS
+
+    caps = build_capabilities()
+    edit_cmd = next(c for c in caps["commands"] if c["command"] == "mflux-generate-dreamlite2-edit")
+    guidance_opt = next(o for o in edit_cmd["options"] if o["flag"] == "--guidance")
+    assert guidance_opt["status"] == "ignored"
+
+
+def test_text_guidance_sidecar_replay_and_mobile_alias(monkeypatch, tmp_path):
+    import json
+    import sys
+
+    from PIL import Image
+
+    from mflux.models.dreamlite2.cli import dreamlite2_edit_generate
+    from tests.cli.helpers.command_fakes import reset_cli_globals
+
+    reset_cli_globals(monkeypatch)
+    ref = tmp_path / "ref.png"
+    Image.new("RGB", (64, 64), (120, 120, 120)).save(ref)
+    sidecar = tmp_path / "edit.metadata.json"
+    sidecar.write_text(
+        json.dumps(
+            {
+                "prompt": "x",
+                "seed": 1,
+                "image_paths": [str(ref)],
+                "text_guidance": 8.0,
+                "image_guidance": 2.0,
+                "base_model": "dreamlite2-mobile",
+            }
+        )
+    )
+    monkeypatch.setattr(sys, "argv", ["mflux", "--config-from-conf", str(sidecar)])
+    args = dreamlite2_edit_generate.build_parser().parse_args()
+    assert args.text_guidance == 8.0
+    assert args.image_guidance == 2.0
+    assert dreamlite2_edit_generate.DreamLite2EditCommand.validate(args).supports_guidance is False
+
+
+def test_unpack_latents_applies_inverse_scaling():
+    lat = mx.ones((1, 32, 4, 4), dtype=mx.float32) * DreamLite2TAEF2.scaling_factor
+    unpacked = DreamLite2LatentCreator.unpack_latents(lat, height=32, width=32)
+    mx.eval(unpacked)
+    np.testing.assert_allclose(np.array(unpacked), 1.0 + DreamLite2TAEF2.shift_factor, atol=1e-5)
+
+
+def test_edit_command_resolves_scale_factors_and_single_dim(tmp_path):
+    from types import SimpleNamespace
+
+    from PIL import Image
+
+    from mflux.models.dreamlite2.cli.dreamlite2_edit_generate import DreamLite2EditCommand
+    from mflux.models.dreamlite2.variants.edit.dreamlite2_edit import DreamLite2Edit
+    from mflux.utils.scale_factor import ScaleFactor
+
+    ref = tmp_path / "ref.png"
+    Image.new("RGB", (1024, 768), (100, 100, 100)).save(ref)
+
+    captured = {}
+
+    class _StubModel:
+        def generate_image(self, **kwargs):
+            captured.update(kwargs)
+            return None
+
+    args = SimpleNamespace(
+        image_paths=[ref],
+        width=ScaleFactor(value=2),
+        height=ScaleFactor(value=2),
+        negative_prompt=None,
+        negative_prompt_file=None,
+        text_guidance=None,
+        image_guidance=None,
+        steps=None,
+    )
+    DreamLite2EditCommand.generate(_StubModel(), args, seed=1, prompt="test")
+    assert (captured["width"], captured["height"]) == (2048, 1536)
+
+    # Single-dimension edit forwards both resolved output_size dimensions to _generate.
+    gen_captured = {}
+    edit_model = DreamLite2Edit.__new__(DreamLite2Edit)
+
+    def _fake_generate(**kwargs):
+        gen_captured.update(kwargs)
+        return SimpleNamespace(image=Image.new("RGB", (1024, 768)), width=1024, height=768)
+
+    edit_model._generate = _fake_generate
+    res = edit_model.generate_image(seed=1, prompt="test", image_paths=[ref], width=2048, height=None)
+    assert (gen_captured["width"], gen_captured["height"]) == (2048, 768)
+    assert (res.width, res.height) == (2048, 768)

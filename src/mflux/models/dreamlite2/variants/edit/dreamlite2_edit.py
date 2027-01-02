@@ -30,12 +30,14 @@ class DreamLite2Edit(_DreamLite2Core):
         output_size = (loaded[0].width if width is None else width, loaded[0].height if height is None else height)
         if min(output_size) <= 0:
             raise ValueError(f"width and height must be positive, got {output_size[0]}x{output_size[1]}")
+        bucket_height = None if (width is None and height is None) else output_size[1]
+        bucket_width = None if (width is None and height is None) else output_size[0]
         generated = self._generate(
             seed=seed,
             prompt=prompt,
             num_inference_steps=num_inference_steps,
-            height=height,
-            width=width,
+            height=bucket_height,
+            width=bucket_width,
             text_guidance=text_guidance,
             image_guidance=image_guidance,
             negative_prompt=negative_prompt,

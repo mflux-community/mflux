@@ -17,7 +17,7 @@ Pure Apple Silicon MLX implementation of [ByteDance/DreamLite2](https://huggingf
 
 ```sh
 mflux-generate-dreamlite2 \
-  --model-path ./models/DreamLite2-mobile \
+  --model ./models/DreamLite2-mobile \
   --base-model dreamlite2-mobile \
   --prompt "Editorial portrait behind vertical ribbed glass, soft daylight" \
   --width 1024 \
@@ -30,7 +30,7 @@ mflux-generate-dreamlite2 \
 
 ```sh
 mflux-generate-dreamlite2-edit \
-  --model-path ./models/DreamLite2-base \
+  --model ./models/DreamLite2-base \
   --base-model dreamlite2 \
   --image-paths scene.jpg dog.jpg bag.jpg camera.jpg \
   --prompt "Keep image 1 as the base scene. Place the dog from image 2 beside the bag from image 3 and camera from image 4." \
@@ -46,4 +46,4 @@ Pass `--quantize 8` or `--quantize 4` to quantize linear transformer and `Qwen3.
 
 - Use `dreamlite2-mobile` (4 steps) for fast text-to-image and single-image edits.
 - Use `dreamlite2` (`base`, 20 steps with 3-branch CFG) for multi-image composition (3–4 references), where distilled 4-step sampling can distort fine object geometry.
-- Requires `--model-path` pointing at either `DreamLite2-base/` or `DreamLite2-mobile/` downloaded from `ByteDance/DreamLite2`.
+- Requires `--model` pointing at either `DreamLite2-base/` or `DreamLite2-mobile/` downloaded from `ByteDance/DreamLite2`.

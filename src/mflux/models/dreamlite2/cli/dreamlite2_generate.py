@@ -25,7 +25,7 @@ IGNORED_OPTIONS = {
 }
 
 MOBILE_GUIDANCE_WARNING = "DreamLite2-mobile is distilled to run without guidance; the value is ignored."
-COMPUTE_PRECISION_HELP = "Run the DreamLite2 transformer in this precision (bfloat16, float16, or float32)."
+COMPUTE_PRECISION_HELP = "Run the DreamLite2 transformer in this precision (float16); the text encoder and VAE keep their own."
 
 GUIDANCE_OPTIONS = {
     "--negative-prompt": {

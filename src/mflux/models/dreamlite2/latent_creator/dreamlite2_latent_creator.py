@@ -130,6 +130,10 @@ class DreamLite2LatentCreator:
         }
 
     @staticmethod
+    def unpack_latents(latents: mx.array, height: int, width: int) -> mx.array:  # noqa: ARG004
+        return latents / DreamLite2TAEF2.scaling_factor + DreamLite2TAEF2.shift_factor
+
+    @staticmethod
     def decode_latents(vae: DreamLite2TAEF2, latents: mx.array) -> mx.array:
         decoded = vae.decode(latents / vae.scaling_factor + vae.shift_factor)
         mx.eval(decoded)

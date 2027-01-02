@@ -12,14 +12,19 @@ from mflux.models.dreamlite2.cli.dreamlite2_generate import (
     DEFAULT_MLX_CACHE_LIMIT_GB,
     DEFAULT_MODEL,
     FAMILY_MODELS,
-    IGNORED_OPTIONS,
-    DreamLite2Command,
+    IGNORED_OPTIONS as BASE_IGNORED_OPTIONS,
 )
 from mflux.models.dreamlite2.latent_creator.dreamlite2_latent_creator import DreamLite2LatentCreator
 from mflux.models.dreamlite2.variants.edit.dreamlite2_edit import DreamLite2Edit
+from mflux.utils.dimension_resolver import DimensionResolver
 from mflux.utils.exceptions import PromptFileReadError, StopImageGenerationException
 from mflux.utils.generated_image import GeneratedImage
 from mflux.utils.prompt_util import PromptUtil
+
+IGNORED_OPTIONS = {
+    **BASE_IGNORED_OPTIONS,
+    "--guidance": "DreamLite2 edit uses --text-guidance and --image-guidance instead of --guidance.",
+}
 
 DEFAULT_TEXT_GUIDANCE = DreamLite2Edit.DEFAULT_TEXT_GUIDANCE
 DEFAULT_IMAGE_GUIDANCE = DreamLite2Edit.DEFAULT_IMAGE_GUIDANCE
@@ -83,8 +88,12 @@ class DreamLite2EditCommand:
 
     @staticmethod
     def generate(model: DreamLite2Edit, args: Namespace, seed: int, prompt: str) -> GeneratedImage:
-        width = args.width if isinstance(args.width, int) else None
-        height = args.height if isinstance(args.height, int) else None
+        image_path = args.image_paths[0]
+        width, height = DimensionResolver.resolve(
+            width=args.width,
+            height=args.height,
+            reference_image_path=image_path,
+        )
         return model.generate_image(
             seed=seed,
             prompt=prompt,
@@ -107,7 +116,6 @@ def main():
     except ValueError as exc:
         parser.error(str(exc))
     CommandLineParser.warn_ignored_options(IGNORED_OPTIONS)
-    DreamLite2Command.warn_guidance_on_mobile(args, model_config)
     if not model_config.supports_guidance and (
         CommandLineParser._option_was_provided("--text-guidance")
         or CommandLineParser._option_was_provided("--image-guidance")

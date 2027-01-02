@@ -658,6 +658,16 @@ class CommandLineParser(argparse.ArgumentParser):
                     namespace.image_guidance = positive_float(str(prior_gen_metadata["image_guidance"]))
                 except argparse.ArgumentTypeError as exc:
                     self.error(f"image_guidance in --config-from-conf: {exc}")
+            # DreamLite2 records an edit's text guidance separately from the generic guidance flag.
+            if (
+                hasattr(namespace, "text_guidance")
+                and prior_gen_metadata.get("text_guidance") is not None
+                and not self._option_was_provided("--text-guidance")
+            ):
+                try:
+                    namespace.text_guidance = positive_float(str(prior_gen_metadata["text_guidance"]))
+                except argparse.ArgumentTypeError as exc:
+                    self.error(f"text_guidance in --config-from-conf: {exc}")
             # MOSS-Image records the layers its negative CFG branch skips. They change the image too.
             if (
                 hasattr(namespace, "uncond_skip_layers")

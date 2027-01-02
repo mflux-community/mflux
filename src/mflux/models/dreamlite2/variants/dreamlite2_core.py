@@ -1,4 +1,5 @@
 import time
+from copy import copy
 from pathlib import Path
 
 import mlx.core as mx
@@ -119,8 +120,12 @@ class _DreamLite2Core(nn.Module):
             DreamLite2LatentCreator.check_size(run_height, run_width)
 
         effective_guidance = 1.0 if cfg_free else (tg_scale if is_edit else g_scale)
+        metadata_model_config = self.model_config
+        if cfg_free and self.model_config.base_model is None and self.model_config.aliases:
+            metadata_model_config = copy(self.model_config)
+            metadata_model_config.base_model = self.model_config.aliases[0]
         config = Config(
-            model_config=self.model_config,
+            model_config=metadata_model_config,
             num_inference_steps=num_inference_steps,
             height=run_height,
             width=run_width,
