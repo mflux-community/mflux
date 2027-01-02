@@ -109,6 +109,30 @@ Supported export formats include official Krea (`transformer.*`), diffusers/PEFT
 > plus text encoder and VAE, ~33 GB total on first run). Use `-q 8` at inference or save
 > a quantized copy with `mflux-save`; see [quantization docs](../common/README.md#quantization).
 
+## Streaming from the SSD (`--ssd-stream`)
+
+`mflux-generate-krea2` supports `--ssd-stream` (Python: `ssd_stream=True`) on checkpoints saved in the
+mflux layout (`mflux-save` or an `mflux-community` repo). The 36 Qwen3-VL text-encoder layers and the
+28 transformer blocks run one at a time from the SSD. See
+[SSD streaming](../common/README.md#ssd-streaming---ssd-stream) for how it works.
+
+```sh
+mflux-generate-krea2 \
+  --model /path/to/krea2-mflux \
+  --ssd-stream --mlx-cache-limit-gb 0.5 \
+  --prompt "a photograph of a red fox sitting in a sunlit forest clearing, sharp focus, bokeh"
+```
+
+- `--ssd-stream` stops with an error before reading weights when combined with a quantizing
+  `-q/--quantize` bit width (`3`–`8`), with `-q none` (`off`/`0`) on a built-in model name, with an
+  explicit upstream repository id (`krea/Krea-2-Turbo` or `krea/Krea-2-Raw`), or with `--bake-lora`
+  and a `--lora`. Stream a pre-quantized checkpoint without passing `-q`, or use `-q bf16` (`-q 16`)
+  with a built-in model name to select the `mflux-community` bf16 repo. With `--ssd-stream`, the CLI
+  keeps `--lora` as runtime layers unless `--bake-lora` is explicitly passed (in Python, pass
+  `bake_lora=False`).
+- `save_model()` raises on a streamed model.
+- `mflux-generate-krea2-controlnet` does not support `--ssd-stream`.
+
 ## Depth ControlNet
 
 `mflux-generate-krea2-controlnet` steers a Krea 2 Turbo image with the depth of a reference. It uses the

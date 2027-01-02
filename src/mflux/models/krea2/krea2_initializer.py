@@ -1,3 +1,7 @@
+import json
+import struct
+from pathlib import Path
+
 import mlx.core as mx
 from mlx import nn
 
@@ -7,6 +11,7 @@ from mflux.models.common.config import ModelConfig
 from mflux.models.common.lora.mapping.lora_loader import LoRALoader
 from mflux.models.common.resolution.path_resolution import PathResolution
 from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
+from mflux.models.common.ssd_stream.ssd_stream import SSDStream
 from mflux.models.common.tokenizer import TokenizerLoader
 from mflux.models.common.weights.loading.loaded_weights import LoadedWeights
 from mflux.models.common.weights.loading.weight_applier import WeightApplier
@@ -28,26 +33,122 @@ class Krea2Initializer:
         lora_paths: list[str] | None = None,
         lora_scales: list[float] | None = None,
         bake_lora: bool = True,
+        ssd_stream: bool = False,
     ) -> None:
-        path = PrequantizedResolution.weights_root(
+        if ssd_stream:
+            Krea2Initializer.validate_ssd_stream(
+                quantize,
+                lora_paths,
+                bake_lora,
+                model_path=model_path,
+                model_config=model_config,
+            )
+        download_patterns = Krea2WeightDefinition.get_download_patterns(model_config.model_name)
+        path = SSDStream.weights_root(
             model_config,
             model_path,
             quantize,
             has_loras=bool(lora_paths),
             bake_lora=bake_lora,
-            **PrequantizedResolution.layout(
-                Krea2WeightDefinition, Krea2WeightDefinition.get_download_patterns(model_config.model_name)
-            ),
+            definition=Krea2WeightDefinition,
+            ssd_stream=ssd_stream,
+            download_patterns=download_patterns,
         )
         Krea2Initializer._init_config(model, model_config)
+        model.ssd_stream = ssd_stream
         weights = Krea2Initializer._load_weights(path, model_config)
         Krea2Initializer._init_tokenizers(model, path)
         Krea2Initializer._init_models(model, model_config)
         Krea2Initializer._apply_weights(model, weights, quantize)
         Krea2Initializer._apply_lora(model, lora_paths, lora_scales, bake_lora, weights)
         del weights
+        if ssd_stream:
+            # Wrap before mx.eval(model) so the 28 transformer blocks and 36 text-encoder layers
+            # are swapped for placeholders while still lazy instead of materializing in RAM.
+            Krea2Initializer._apply_ssd_stream(model, path, download_patterns)
         mx.eval(model)
         mx.clear_cache()
+
+    @staticmethod
+    def validate_ssd_stream(
+        quantize: int | None,
+        lora_paths: list[str] | None,
+        bake_lora: bool,
+        *,
+        model_path: str | None = None,
+        model_config: ModelConfig | None = None,
+    ) -> None:
+        SSDStream.validate(
+            quantize,
+            lora_paths,
+            bake_lora,
+            allow_upstream=False,
+            model_path=model_path,
+            model_config=model_config,
+        )
+        upstream_repos = {ModelConfig.krea2().model_name, ModelConfig.krea2_raw().model_name}
+        if model_path in upstream_repos:
+            raise ValueError(SSDStream._upstream_error(model_path))
+        if (
+            model_path is None
+            and model_config is not None
+            and model_config.base_model is not None
+            and model_config.model_name in upstream_repos
+        ):
+            raise ValueError(SSDStream._upstream_error(model_config.model_name))
+
+    @staticmethod
+    def _has_mflux_checkpoint(folder: Path) -> bool:
+        shard_files = sorted(f for f in folder.glob("*.safetensors") if f.is_file() and not f.name.startswith("._"))
+        if not shard_files:
+            return False
+        indexed = WeightLoader._indexed_shard_names(folder)
+        present = [folder / name for name in indexed if (folder / name).is_file()] if indexed else []
+        shard = present[0] if present else shard_files[0]
+        try:
+            with shard.open("rb") as file:
+                raw_length = file.read(8)
+                if len(raw_length) != 8:
+                    return False
+                header_length = struct.unpack("<Q", raw_length)[0]
+                if header_length > shard.stat().st_size - 8:
+                    return False
+                header = json.loads(file.read(header_length))
+        except (OSError, ValueError):
+            return False
+        metadata = header.get("__metadata__") if isinstance(header, dict) else None
+        return isinstance(metadata, dict) and (
+            metadata.get("quantization_level") is not None or metadata.get("mflux_version") is not None
+        )
+
+    @staticmethod
+    def _transformer_stream_subdir(root: Path) -> str:
+        # Mirror WeightLoader._load_component for Krea 2's transformer: root-level mflux-saved
+        # shards (save_subdir="") take precedence; otherwise follow the variant selector so a
+        # legacy transformer/ checkpoint is still chosen when an unrelated .safetensors (e.g. a
+        # LoRA) sits at the root (#784).
+        if Krea2Initializer._has_mflux_checkpoint(root):
+            return ""
+        try:
+            return Krea2WeightDefinition._select_transformer_variant(root).hf_subdir
+        except FileNotFoundError:
+            return ""
+
+    @staticmethod
+    def _apply_ssd_stream(model, path: str, download_patterns: list[str] | None = None) -> None:
+        root = SSDStream.resolve_root(path, Krea2WeightDefinition, download_patterns=download_patterns)
+        SSDStream.wrap_component(
+            root,
+            "text_encoder",
+            [(model.text_encoder.layers, "layers.")],
+            cycle=False,
+        )
+        SSDStream.wrap_component(
+            root,
+            Krea2Initializer._transformer_stream_subdir(root),
+            [(model.transformer.blocks, "blocks.")],
+            cycle=True,
+        )
 
     # The depth checkpoint's deltas, per block: five attention and three MLP projections.
     _CONTROL_TARGETS = ("attn.wq", "attn.wk", "attn.wv", "attn.wo", "attn.gate", "mlp.gate", "mlp.up", "mlp.down")
