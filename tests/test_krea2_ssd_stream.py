@@ -242,6 +242,94 @@ def test_streamed_quantized_mflux_save_checkpoint_matches_resident(tmp_path):
     assert not Krea2StreamSupport.installed(reloaded_transformer.blocks)
 
 
+def test_legacy_transformer_subdir_streams_when_root_has_unrelated_lora(tmp_path):
+    transformer = Krea2StreamSupport.transformer(quantized_dims=True)
+    text_encoder = Krea2StreamSupport.text_encoder(hidden_size=64)
+    components = {"vae": TinyVAEStandIn(), "transformer": transformer, "text_encoder": text_encoder}
+    TinyCheckpointRoundtrip._quantize(components, Krea2WeightDefinition, 8)
+    save_dir = tmp_path / "krea2-legacy-q8"
+    ModelSaver.save_model(
+        model=TinyCheckpointRoundtrip._as_model(components, Krea2WeightDefinition),
+        bits=8,
+        base_path=str(save_dir),
+        weight_definition=Krea2WeightDefinition,
+    )
+    # Move root transformer shards into the legacy transformer/ subdir (#784) and drop an
+    # unrelated LoRA file at the root.
+    legacy_dir = save_dir / "transformer"
+    legacy_dir.mkdir()
+    for root_file in list(save_dir.glob("*.safetensors")) + list(save_dir.glob("*.safetensors.index.json")):
+        root_file.rename(legacy_dir / root_file.name)
+    mx.save_safetensors(str(save_dir / "adapter.safetensors"), {"lora_A": mx.zeros((2, 2))})
+
+    reloaded_transformer = Krea2Transformer(**Krea2StreamSupport.QUANTIZED_TRANSFORMER)
+    reloaded_encoder = Krea2TextEncoder(
+        vocab_size=64,
+        hidden_size=64,
+        num_hidden_layers=4,
+        num_attention_heads=2,
+        num_key_value_heads=1,
+        intermediate_size=64,
+        head_dim=32,
+    )
+    weights = WeightLoader.load(
+        weight_definition=Krea2WeightDefinition,
+        model_path=str(save_dir),
+        download_patterns=Krea2WeightDefinition.get_download_patterns(ModelConfig.krea2().model_name),
+    )
+    WeightApplier.apply_and_quantize(
+        weights=weights,
+        quantize_arg=None,
+        weight_definition=Krea2WeightDefinition,
+        models={"vae": TinyVAEStandIn(), "transformer": reloaded_transformer, "text_encoder": reloaded_encoder},
+    )
+
+    hidden, context, _ = Krea2StreamSupport.inputs(txtdim=64, txtlayers=12)
+    t = mx.array([0.8])
+    expected = np.array(reloaded_transformer(hidden, t, context))
+
+    assert Krea2Initializer._transformer_stream_subdir(save_dir) == "transformer"
+    model = SimpleNamespace(transformer=reloaded_transformer, text_encoder=reloaded_encoder)
+    Krea2Initializer._apply_ssd_stream(
+        model,
+        str(save_dir),
+        Krea2WeightDefinition.get_download_patterns(ModelConfig.krea2().model_name),
+    )
+    mx.eval(reloaded_transformer, reloaded_encoder)
+    assert all(isinstance(block, StreamedBlock) for block in reloaded_transformer.blocks)
+    assert not Krea2StreamSupport.installed(reloaded_transformer.blocks)
+
+    actual = np.array(reloaded_transformer(hidden, t, context))
+    np.testing.assert_array_equal(actual, expected)
+    assert not Krea2StreamSupport.installed(reloaded_transformer.blocks)
+
+
+def test_root_saved_checkpoint_stays_selected_over_transformer_dir_and_extra_lora(tmp_path):
+    transformer = Krea2StreamSupport.transformer(quantized_dims=True)
+    text_encoder = Krea2StreamSupport.text_encoder(hidden_size=64)
+    components = {"vae": TinyVAEStandIn(), "transformer": transformer, "text_encoder": text_encoder}
+    TinyCheckpointRoundtrip._quantize(components, Krea2WeightDefinition, 8)
+    save_dir = tmp_path / "krea2-root-q8"
+    ModelSaver.save_model(
+        model=TinyCheckpointRoundtrip._as_model(components, Krea2WeightDefinition),
+        bits=8,
+        base_path=str(save_dir),
+        weight_definition=Krea2WeightDefinition,
+    )
+    (save_dir / "transformer").mkdir()
+    mx.save_safetensors(str(save_dir / "00_adapter.safetensors"), {"lora_A": mx.zeros((2, 2))})
+
+    assert Krea2Initializer._transformer_stream_subdir(save_dir) == ""
+
+
+def test_upstream_turbo_at_root_keeps_root_selection_over_transformer_dir(tmp_path):
+    transformer = Krea2StreamSupport.transformer()
+    Krea2StreamSupport.save_single_file(transformer, tmp_path, filename="turbo.safetensors")
+    (tmp_path / "transformer").mkdir()
+
+    assert Krea2Initializer._transformer_stream_subdir(tmp_path) == ""
+
+
 def test_runtime_lora_and_fused_lora_stay_resident_while_base_weights_stream(tmp_path):
     transformer = Krea2StreamSupport.transformer()
     encoder = Krea2StreamSupport.text_encoder()

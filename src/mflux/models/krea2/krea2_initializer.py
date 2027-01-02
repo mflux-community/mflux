@@ -1,3 +1,5 @@
+import json
+import struct
 from pathlib import Path
 
 import mlx.core as mx
@@ -96,14 +98,41 @@ class Krea2Initializer:
             raise ValueError(SSDStream._upstream_error(model_config.model_name))
 
     @staticmethod
+    def _has_mflux_checkpoint(folder: Path) -> bool:
+        shard_files = sorted(f for f in folder.glob("*.safetensors") if f.is_file() and not f.name.startswith("._"))
+        if not shard_files:
+            return False
+        indexed = WeightLoader._indexed_shard_names(folder)
+        present = [folder / name for name in indexed if (folder / name).is_file()] if indexed else []
+        shard = present[0] if present else shard_files[0]
+        try:
+            with shard.open("rb") as file:
+                raw_length = file.read(8)
+                if len(raw_length) != 8:
+                    return False
+                header_length = struct.unpack("<Q", raw_length)[0]
+                if header_length > shard.stat().st_size - 8:
+                    return False
+                header = json.loads(file.read(header_length))
+        except (OSError, ValueError):
+            return False
+        metadata = header.get("__metadata__") if isinstance(header, dict) else None
+        return isinstance(metadata, dict) and (
+            metadata.get("quantization_level") is not None or metadata.get("mflux_version") is not None
+        )
+
+    @staticmethod
     def _transformer_stream_subdir(root: Path) -> str:
-        # Current mflux-save checkpoints keep Krea 2's transformer shards at the root; earlier
-        # checkpoints (#784) kept them under transformer/.
-        if any(p.is_file() and not p.name.startswith("._") for p in root.glob("*.safetensors")):
+        # Mirror WeightLoader._load_component for Krea 2's transformer: root-level mflux-saved
+        # shards (save_subdir="") take precedence; otherwise follow the variant selector so a
+        # legacy transformer/ checkpoint is still chosen when an unrelated .safetensors (e.g. a
+        # LoRA) sits at the root (#784).
+        if Krea2Initializer._has_mflux_checkpoint(root):
             return ""
-        if (root / "transformer").is_dir():
-            return "transformer"
-        return ""
+        try:
+            return Krea2WeightDefinition._select_transformer_variant(root).hf_subdir
+        except FileNotFoundError:
+            return ""
 
     @staticmethod
     def _apply_ssd_stream(model, path: str, download_patterns: list[str] | None = None) -> None:
