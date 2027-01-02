@@ -1038,6 +1038,8 @@ class TestCommandLine:
             "mflux-generate-anima",
             "mflux-generate-dreamlite",
             "mflux-generate-dreamlite-edit",
+            "mflux-generate-dreamlite2",
+            "mflux-generate-dreamlite2-edit",
             "mflux-generate-flux2",
             "mflux-generate-flux2-edit",
             "mflux-generate-flux3",

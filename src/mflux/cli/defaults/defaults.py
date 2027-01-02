@@ -72,6 +72,8 @@ MODEL_INFERENCE_STEPS = {
     "sensenova-u1.5": 50,
     "dreamlite": 28,
     "dreamlite-mobile": 4,
+    "dreamlite2": 20,
+    "dreamlite2-mobile": 4,
     "schnell": 4,
     "schnell-controlnet-canny": 4,
     "z-image": 50,
