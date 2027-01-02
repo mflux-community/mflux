@@ -75,10 +75,15 @@ class SSDStream:
         bake_lora: bool,
         definition: Any,
         ssd_stream: bool,
+        download_patterns: list[str] | None = None,
     ) -> str:
         from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
 
-        layout = PrequantizedResolution.layout(definition)
+        layout = (
+            PrequantizedResolution.layout(definition, download_patterns)
+            if download_patterns is not None
+            else PrequantizedResolution.layout(definition)
+        )
         if not ssd_stream:
             return PrequantizedResolution.weights_root(
                 model_config,
@@ -131,11 +136,15 @@ class SSDStream:
         return path
 
     @staticmethod
-    def resolve_root(path: str, definition: Any) -> Path:
+    def resolve_root(path: str, definition: Any, *, download_patterns: list[str] | None = None) -> Path:
         from mflux.models.common.resolution.path_resolution import PathResolution
         from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
 
-        layout = PrequantizedResolution.layout(definition)
+        layout = (
+            PrequantizedResolution.layout(definition, download_patterns)
+            if download_patterns is not None
+            else PrequantizedResolution.layout(definition)
+        )
         root = PathResolution.resolve(
             path=path, patterns=layout["upstream_patterns"], saved_subdirs=layout["saved_subdirs"]
         )

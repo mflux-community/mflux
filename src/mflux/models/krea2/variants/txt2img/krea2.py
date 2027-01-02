@@ -27,6 +27,7 @@ class Krea2(nn.Module):
     vae: QwenVAE
     transformer: Krea2Transformer
     text_encoder: Krea2TextEncoder
+    ssd_stream: bool = False
 
     def __init__(
         self,
@@ -36,6 +37,7 @@ class Krea2(nn.Module):
         lora_paths: list[str] | None = None,
         lora_scales: list[float] | None = None,
         bake_lora: bool = True,
+        ssd_stream: bool = False,
     ):
         super().__init__()
         Krea2Initializer.init(
@@ -46,6 +48,7 @@ class Krea2(nn.Module):
             lora_paths=lora_paths,
             lora_scales=lora_scales,
             bake_lora=bake_lora,
+            ssd_stream=ssd_stream,
         )
 
     def generate_image(
@@ -90,7 +93,8 @@ class Krea2(nn.Module):
         stepper = Krea2Sampler.make_stepper(resolved_scheduler, sigmas, seed)
         ctx = self.callbacks.start(seed=seed, prompt=prompt, config=config)
         ctx.before_loop(latents)
-        predict = self._predict(self.transformer, embeds, neg_embeds, guidance)
+        # A compiled trace would not see the weights the streamer installs and removes around each block.
+        predict = self._predict(self.transformer, embeds, neg_embeds, guidance, compile_predict=not self.ssd_stream)
 
         for t in config.time_steps:
             try:
@@ -193,6 +197,7 @@ class Krea2(nn.Module):
         embeds: mx.array,
         neg_embeds: mx.array | None,
         guidance: float,
+        compile_predict: bool = True,
     ):
         def predict(latents: mx.array, timestep: mx.array) -> mx.array:
             v = transformer(latents, timestep, embeds)
@@ -201,7 +206,7 @@ class Krea2(nn.Module):
                 v = v_neg + guidance * (v - v_neg)
             return v
 
-        if AppleSiliconUtil.is_m1_or_m2():
+        if not compile_predict or AppleSiliconUtil.is_m1_or_m2():
             return predict
         return mx.compile(predict)
 

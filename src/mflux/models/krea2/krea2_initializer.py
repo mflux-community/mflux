@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import mlx.core as mx
 from mlx import nn
 
@@ -7,6 +9,7 @@ from mflux.models.common.config import ModelConfig
 from mflux.models.common.lora.mapping.lora_loader import LoRALoader
 from mflux.models.common.resolution.path_resolution import PathResolution
 from mflux.models.common.resolution.prequantized_resolution import PrequantizedResolution
+from mflux.models.common.ssd_stream.ssd_stream import SSDStream
 from mflux.models.common.tokenizer import TokenizerLoader
 from mflux.models.common.weights.loading.loaded_weights import LoadedWeights
 from mflux.models.common.weights.loading.weight_applier import WeightApplier
@@ -28,26 +31,95 @@ class Krea2Initializer:
         lora_paths: list[str] | None = None,
         lora_scales: list[float] | None = None,
         bake_lora: bool = True,
+        ssd_stream: bool = False,
     ) -> None:
-        path = PrequantizedResolution.weights_root(
+        if ssd_stream:
+            Krea2Initializer.validate_ssd_stream(
+                quantize,
+                lora_paths,
+                bake_lora,
+                model_path=model_path,
+                model_config=model_config,
+            )
+        download_patterns = Krea2WeightDefinition.get_download_patterns(model_config.model_name)
+        path = SSDStream.weights_root(
             model_config,
             model_path,
             quantize,
             has_loras=bool(lora_paths),
             bake_lora=bake_lora,
-            **PrequantizedResolution.layout(
-                Krea2WeightDefinition, Krea2WeightDefinition.get_download_patterns(model_config.model_name)
-            ),
+            definition=Krea2WeightDefinition,
+            ssd_stream=ssd_stream,
+            download_patterns=download_patterns,
         )
         Krea2Initializer._init_config(model, model_config)
+        model.ssd_stream = ssd_stream
         weights = Krea2Initializer._load_weights(path, model_config)
         Krea2Initializer._init_tokenizers(model, path)
         Krea2Initializer._init_models(model, model_config)
         Krea2Initializer._apply_weights(model, weights, quantize)
         Krea2Initializer._apply_lora(model, lora_paths, lora_scales, bake_lora, weights)
         del weights
+        if ssd_stream:
+            # Wrap before mx.eval(model) so the 28 transformer blocks and 36 text-encoder layers
+            # are swapped for placeholders while still lazy instead of materializing in RAM.
+            Krea2Initializer._apply_ssd_stream(model, path, download_patterns)
         mx.eval(model)
         mx.clear_cache()
+
+    @staticmethod
+    def validate_ssd_stream(
+        quantize: int | None,
+        lora_paths: list[str] | None,
+        bake_lora: bool,
+        *,
+        model_path: str | None = None,
+        model_config: ModelConfig | None = None,
+    ) -> None:
+        SSDStream.validate(
+            quantize,
+            lora_paths,
+            bake_lora,
+            allow_upstream=False,
+            model_path=model_path,
+            model_config=model_config,
+        )
+        upstream_repos = {ModelConfig.krea2().model_name, ModelConfig.krea2_raw().model_name}
+        if model_path in upstream_repos:
+            raise ValueError(SSDStream._upstream_error(model_path))
+        if (
+            model_path is None
+            and model_config is not None
+            and model_config.base_model is not None
+            and model_config.model_name in upstream_repos
+        ):
+            raise ValueError(SSDStream._upstream_error(model_config.model_name))
+
+    @staticmethod
+    def _transformer_stream_subdir(root: Path) -> str:
+        # Current mflux-save checkpoints keep Krea 2's transformer shards at the root; earlier
+        # checkpoints (#784) kept them under transformer/.
+        if any(p.is_file() and not p.name.startswith("._") for p in root.glob("*.safetensors")):
+            return ""
+        if (root / "transformer").is_dir():
+            return "transformer"
+        return ""
+
+    @staticmethod
+    def _apply_ssd_stream(model, path: str, download_patterns: list[str] | None = None) -> None:
+        root = SSDStream.resolve_root(path, Krea2WeightDefinition, download_patterns=download_patterns)
+        SSDStream.wrap_component(
+            root,
+            "text_encoder",
+            [(model.text_encoder.layers, "layers.")],
+            cycle=False,
+        )
+        SSDStream.wrap_component(
+            root,
+            Krea2Initializer._transformer_stream_subdir(root),
+            [(model.transformer.blocks, "blocks.")],
+            cycle=True,
+        )
 
     # The depth checkpoint's deltas, per block: five attention and three MLP projections.
     _CONTROL_TARGETS = ("attn.wq", "attn.wk", "attn.wv", "attn.wo", "attn.gate", "mlp.gate", "mlp.up", "mlp.down")
